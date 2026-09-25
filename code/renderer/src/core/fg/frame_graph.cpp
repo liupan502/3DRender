@@ -127,11 +127,19 @@ void FrameGraph::execute() {
                     auto& att = it->second->get_attachment_info();
                     if (att.img_usage & static_cast<uint64_t>(rhi::TextureCreateFlagBit::RenderTargetable)) {
                         params.ci.color = att.color_clear_val;
-                        params.ci.depth = att.depth_clear_val;
-                        params.ci.stencil = att.stencil_clear_val;
                         break;
                     }
                 }
+            }
+
+            // 深度/模板清除值必须来自深度-模板输出，而不是颜色输出
+            for (auto& tex_name : pass->get_depth_stencil_outputs()) {
+                auto it = _tex_res_map.find(tex_name);
+                if (it == _tex_res_map.end()) continue;
+                auto& att = it->second->get_attachment_info();
+                params.ci.depth = att.depth_clear_val;
+                params.ci.stencil = att.stencil_clear_val;
+                break;
             }
 
             rhi::rhi_instance->begin_render_pass(res.render_target, params);

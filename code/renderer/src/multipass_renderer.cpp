@@ -96,13 +96,14 @@ void MultiPassRenderer::render_scene(std::shared_ptr<sg::Scene> scene) {
 
 
 void MultiPassRenderer::prepare_taa() {
+    auto camera = (*_scene)->get_active_camera();
+    _camera_info.proj_mat = camera->get_projection();
+    _camera_info.view_mat = camera->get_view();
+
     // disable taa
     if (!get_taa_render()) {
         return;
     }
-    auto camera = (*_scene)->get_active_camera();
-    _camera_info.proj_mat = camera->get_projection() /* camera->get_view()*/;
-    _camera_info.view_mat = camera->get_view();
 
     glm::vec2 jitter = core::TaaRenderer::halton(_frame_id / 1) - glm::vec2(0.5f);
     glm::vec2 size = 2.0f / glm::vec2(_viewport.width, _viewport.height);
@@ -110,9 +111,7 @@ void MultiPassRenderer::prepare_taa() {
     _camera_info.proj_mat[2].x -= jitter.x;
     _camera_info.proj_mat[2].y -= jitter.y;
 
-    if (get_taa_render()) {
-        get_taa_render()->set_jitter(jitter);
-    }
+    get_taa_render()->set_jitter(jitter);
 }
 
 std::shared_ptr<core::LightRenderer>  MultiPassRenderer::get_light_render(){

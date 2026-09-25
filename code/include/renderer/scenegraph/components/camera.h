@@ -32,7 +32,7 @@ namespace zr{
             virtual ~Camera() = default;
             virtual glm::mat4 get_projection() = 0;
             glm::mat4 get_view();
-            virtual void upload_data(std::shared_ptr<core::Device> device) override;
+            virtual void upload_data() override;
             void update_ubo(glm::mat4 model_mat);
             void set_node(std::shared_ptr<Node> node);
             // inline std::shared_ptr<core::Buffer> get_ubo_buffer() { return _buffer;};

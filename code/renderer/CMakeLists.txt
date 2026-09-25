@@ -4,7 +4,7 @@ project(z_renderer)
 include_directories(../include/renderer ../include/renderer/core ../include/renderer/third_party ../include/renderer/third_party/jsoncpp ../third_party/vma/include)
 add_compile_options(/FS)
 
-file(GLOB RHI_VULKAN_SOURCES src/core/rhi/vulkan/*.cpp)
+file(GLOB RHI_VULKAN_SOURCES CONFIGURE_DEPENDS src/core/rhi/vulkan/*.cpp)
 
 add_library(z_renderer
         STATIC

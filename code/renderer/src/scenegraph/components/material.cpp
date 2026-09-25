@@ -28,7 +28,7 @@ void Material::update_texture(TextureType type, std::shared_ptr<Texture> tex)
     }
 }
 
-void Material::upload_data(std::shared_ptr<core::Device> device)
+void Material::upload_data()
 {
 
     for (auto tex : _texs)

@@ -51,6 +51,9 @@ namespace rhi {
         Presentable                       = 1ull << 8,
         CPUReadback                       = 1ull << 9,
         DepthStencilResolveTarget         = 1ull << 10,
+        // 该纹理会被当作传输源读取（例如生成 mipmap 时把自己作为 blit 源）。
+        // 映射到后端的 VK_IMAGE_USAGE_TRANSFER_SRC_BIT。
+        CpuReadable                       = 1ull << 11,
     };
     using TextureCreateFlags = uint64_t;
 
@@ -254,9 +257,9 @@ namespace rhi {
         uint16_t layer_num = 1;    
 
         rhi::TextureCreateFlags img_usage = static_cast<uint64_t>(TextureCreateFlagBit::ShaderResource);
-        glm::vec4 color_clear_val;
-        float depth_clear_val;
-        uint32_t stencil_clear_val;
+        glm::vec4 color_clear_val = glm::vec4(0.0f);
+        float depth_clear_val = 1.0f;
+        uint32_t stencil_clear_val = 0;
         std::string img_name;
         // 对应的image是否在不同的frame buffer 中复用，如果复用则不同的frame buffer 中的image view 指向
         // 相同的image，反之则image 与image view一一对应
@@ -273,6 +276,16 @@ namespace rhi {
     class RenderTarget : public Resource {
     public:
         RenderTarget(const RenderTargetCreateInfo& info) : _ci(info) {};
+
+        SampleCount get_sample_count() const {
+            if (!_ci.color_attachments.empty())
+                return _ci.color_attachments[0].first.samples;
+            return _ci.depth_attachment.first.samples;
+        }
+
+        uint32_t get_color_attachment_count() const {
+            return static_cast<uint32_t>(_ci.color_attachments.size());
+        }
 
     protected:
         RenderTargetCreateInfo _ci;

@@ -9,6 +9,7 @@
 #include <core/fg/fg_render_pass.h>
 #include <utils/log.h>
 #include <utils/shader_generator.h>
+#include <utils/file_helper.h>
 
 // #include "../../vulkan/vulkan_util.h"
 using namespace zr::core;
@@ -282,6 +283,29 @@ VkFormat get_data_format(zr::sg::VertexAttributeType type) {
     return fmt;
 }
 
+static rhi::ColorFormat get_rhi_data_format(zr::sg::VertexAttributeType type) {
+    switch (type) {
+        case zr::sg::VERTEX_ATTRI_POS:      return rhi::ColorFormat::R32G32B32_SFLOAT;
+        case zr::sg::VERTEX_ATTRI_UV:       return rhi::ColorFormat::R32G32_SFLOAT;
+        case zr::sg::VERTEX_ATTRI_COLOR:    return rhi::ColorFormat::R32G32B32A32_SFLOAT;
+        case zr::sg::VERTEX_ATTRI_NORMAL:   return rhi::ColorFormat::R32G32B32_SFLOAT;
+        case zr::sg::VERTEX_ATTRI_JOINT_8:  return rhi::ColorFormat::R8G8B8_UINT;
+        case zr::sg::VERTEX_ATTRI_JOINT_16: return rhi::ColorFormat::R16G16B16A16_UINT;
+        case zr::sg::VERTEX_ATTRI_WEIGHT:   return rhi::ColorFormat::R32G32B32A32_SFLOAT;
+        default:                            return rhi::ColorFormat::R32G32B32_SFLOAT;
+    }
+}
+
+static rhi::CullMode to_rhi_cull_mode(uint32_t cull_mode) {
+    switch (cull_mode) {
+        case 0:  return rhi::CullMode::CM_NONE;
+        case 1:  return rhi::CullMode::CM_FRONT;
+        case 2:  return rhi::CullMode::CM_BACK;
+        case 3:  return rhi::CullMode::CM_FRONT_AND_BACK;
+        default: return rhi::CullMode::CM_BACK;
+    }
+}
+
 void BasePipeline::create_vtx_input_state() {
 
     _vk_input_binding_descs.clear();
@@ -320,9 +344,93 @@ void BasePipeline::create_pipeline_layout() {
     // _layout = std::make_shared<PipelineLayout>()
 }
 
+void BasePipeline::build_rhi_pipeline() {
+    auto ability = _feature.get_material_ability();
+
+    // shader stages
+    {
+        std::string vert_path = zr::utils::ShaderGenerator::get_shader_path("textured.vert", _feature);
+        auto spirv = zr::utils::FileHelper().load_content(vert_path.c_str());
+        rhi::ShaderModuleCreateInfo ci{};
+        ci.type = rhi::ShaderModuleType::SMT_VERTEX;
+        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
+        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.is_bin = true;
+        _ci.vertex_shader = rhi::rhi_instance->create_shader_module(ci);
+    }
+    {
+        std::string frag_path = zr::utils::ShaderGenerator::get_shader_path("textured.frag", _feature);
+        auto spirv = zr::utils::FileHelper().load_content(frag_path.c_str());
+        rhi::ShaderModuleCreateInfo ci{};
+        ci.type = rhi::ShaderModuleType::SMT_FRAGMENT;
+        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
+        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.is_bin = true;
+        _ci.fragment_shader = rhi::rhi_instance->create_shader_module(ci);
+    }
+
+    // vertex input
+    _ci.vertex_bindings.clear();
+    _ci.vertex_attributes.clear();
+    auto attrs = _feature.get_attrs();
+    for (uint32_t i = 0; i < attrs.size(); i++) {
+        if (attrs[i].empty()) {
+            continue;
+        }
+        rhi::VertexBindingDesc binding{};
+        binding.binding = i;
+        binding.stride = attrs[i][0].stride;
+        binding.input_rate = rhi::VertexInputRate::VIR_VERTEX;
+        _ci.vertex_bindings.emplace_back(binding);
+
+        for (const auto& attr : attrs[i]) {
+            rhi::VertexAttributeDesc desc{};
+            desc.location = attr.location;
+            desc.binding = i;
+            desc.format = get_rhi_data_format(attr.type);
+            desc.offset = attr.offset;
+            _ci.vertex_attributes.emplace_back(desc);
+        }
+    }
+
+    // fixed states
+    _ci.topology = rhi::PrimitiveTopology::PT_TRIANGLE_LIST;
+    _ci.primitive_restart_enable = false;
+    _ci.polygon_mode = rhi::PolygonMode::PM_FILL;
+    _ci.cull_mode = to_rhi_cull_mode(ability.cull_mode);
+    _ci.front_face = rhi::FrontFace::FF_COUNTER_CLOCKWISE;
+    _ci.depth_clamp_enable = false;
+    _ci.line_width = 1.0f;
+    _ci.depth_test_enable = ability.enable_depth;
+    _ci.depth_write_enable = true;
+    _ci.depth_compare_op = rhi::CompareOp::CO_LESS;
+    _ci.sample_count = _feature.get_sample_count();
+
+    // color blend attachments
+    _ci.color_blend_attachments.clear();
+    bool blend_enable = ability.enable_transparent ? true : (ability.enable_blend != 0);
+    for (uint32_t i = 0; i < _feature.get_color_attachment_count(); i++) {
+        rhi::ColorBlendAttachmentState state{};
+        state.blend_enable = blend_enable;
+        state.src_color_factor = rhi::BlendFactor::BF_SRC_ALPHA;
+        state.dst_color_factor = rhi::BlendFactor::BF_ONE_MINUS_SRC_ALPHA;
+        state.color_blend_op = rhi::BlendOp::BO_ADD;
+        state.src_alpha_factor = rhi::BlendFactor::BF_ZERO;
+        state.dst_alpha_factor = rhi::BlendFactor::BF_ONE;
+        state.alpha_blend_op = rhi::BlendOp::BO_ADD;
+        state.color_write_mask = 0xF;
+        _ci.color_blend_attachments.emplace_back(state);
+    }
+
+    _ci.viewport = {0, 0, 0, 0};
+    _ci.descriptor_set_layout = _desc_layout->get_rhi_layout();
+    _rhi_pipeline = rhi::rhi_instance->create_graphics_pipeline(_ci);
+}
+
 BasePipeline::BasePipeline(std::shared_ptr<FgRenderPass> fg_render_pass,
         uint32_t subpass_idx, PipelineFeature feature) : Pipeline(feature) {
     _desc_layout = std::make_shared<BaseDescriptorLayout>(feature);
+    build_rhi_pipeline();
 }
 
 void Pipeline::bind(std::shared_ptr<CommandBuffer> cmd_buf) {
@@ -358,6 +466,8 @@ uint16_t LightInfo::get_val() {
 uint64_t PipelineFeature::get_val() {
     uint64_t val = _light_info.get_val();
     val = (val << 32) + _material_ability.get_val();
+    val = (val << 4) + static_cast<uint64_t>(_sample_count);
+    val = (val << 8) + _color_attachment_count;
     return val;
 }
 
@@ -419,6 +529,20 @@ bool PipelineFeature::PipelineFeatureComp::operator()(const PipelineFeature &lhs
         return false;
     }
 
+    if (lhs._sample_count < rhs._sample_count) {
+        return true;
+    }
+    else if (lhs._sample_count > rhs._sample_count) {
+        return false;
+    }
+
+    if (lhs._color_attachment_count < rhs._color_attachment_count) {
+        return true;
+    }
+    else if (lhs._color_attachment_count > rhs._color_attachment_count) {
+        return false;
+    }
+
     if (lhs.get_attrs() < rhs.get_attrs()) {
         return true;
     }
@@ -434,8 +558,11 @@ bool LightInfo::has_light() {
 }
 
 PipelineFeature::PipelineFeature(LightInfo light_info, std::shared_ptr<sg::Material> material,
-                std::vector<std::vector<sg::VertexAttribute>> vtx_attrs) :
-                            _light_info(light_info), _vtx_attrs(vtx_attrs){
+                std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
+                rhi::SampleCount sample_count, uint32_t color_attachment_count) :
+                            _light_info(light_info), _vtx_attrs(vtx_attrs),
+                            _sample_count(sample_count),
+                            _color_attachment_count(color_attachment_count){
     if (material) {
         _material_ability = material->get_ability();
     }

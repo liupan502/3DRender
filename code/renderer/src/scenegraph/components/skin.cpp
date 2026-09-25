@@ -16,7 +16,7 @@ Skin::Skin(const Skin& skin) : Component(skin){
     _palette_matrices_buf = nullptr;
 }
 
-void Skin::upload_data(std::shared_ptr<zr::core::Device> device) {
+void Skin::upload_data() {
     // upload each time
     if (!_palette_matrices_buf) {
         uint32_t device_size = 2 * MAX_JOINT_NUM * sizeof(glm::mat4);

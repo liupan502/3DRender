@@ -178,7 +178,7 @@ bool Node::upload_data(std::shared_ptr<core::Device> device) {
     }
     for (auto pair : _components) {
         if (pair.second) {
-            pair.second->upload_data(device);
+            pair.second->upload_data();
         }
     }
     for (auto child_node : _children) {

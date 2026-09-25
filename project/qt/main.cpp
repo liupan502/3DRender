@@ -205,8 +205,8 @@ void create_polygon_node(std::shared_ptr<sg::Scene> scene) {
 }
 
 void create_rect_node(std::shared_ptr<sg::Scene> scene) {
-    std::shared_ptr<sg::SingleLayerTexture> blue_tex = std::make_shared<sg::SingleLayerTexture>("images/test_blue.png");
-    std::shared_ptr<sg::SingleLayerTexture> blue_tex1 = std::make_shared<sg::SingleLayerTexture>("images/test_blue.png"
+    std::shared_ptr<sg::SingleLayerTexture> blue_tex = std::make_shared<sg::SingleLayerTexture>("images/test02.png");
+    std::shared_ptr<sg::SingleLayerTexture> blue_tex1 = std::make_shared<sg::SingleLayerTexture>("images/test02.png"
                                                                                                  , rhi::TextureType::Texture2D, 4);
 
     float radian = 0.20;
@@ -321,10 +321,10 @@ void init_vulkan() {
     camera->perspective(M_PI_2, 1.0, 0.1, 1000);
     scene->set_active_camera(camera);
 
-    // create_rect_node(scene);
+    create_rect_node(scene);
 
     // create_mipmap_node(scene);
-    create_complex_car_node(scene);
+    // create_complex_car_node(scene);
     // create_geometry_node(scene);
     // create_line_path_node(scene);
 

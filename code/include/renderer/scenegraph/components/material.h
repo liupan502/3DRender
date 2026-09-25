@@ -101,7 +101,7 @@ namespace zr
             Material(Node *node);
             virtual std::type_index get_type() const override;
             void update_texture(TextureType type, std::shared_ptr<Texture> tex);
-            virtual void upload_data(std::shared_ptr<core::Device> device) override;
+            virtual void upload_data() override;
             virtual void update() override;
             std::shared_ptr<Texture> get_tex(TextureType type);
             void set_light_enabled(bool enabled);

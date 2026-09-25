@@ -62,11 +62,15 @@ namespace zr {
         public:
 
             PipelineFeature(LightInfo light_info, std::shared_ptr<sg::Material> material,
-                            std::vector<std::vector<sg::VertexAttribute>> vtx_attrs);
+                            std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
+                            rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_1,
+                            uint32_t color_attachment_count = 1);
 
             inline sg::Material::MaterialAbility get_material_ability() { return _material_ability;};
             inline LightInfo get_light_info() const { return _light_info;};
             inline std::vector<std::vector<sg::VertexAttribute>> get_attrs() const { return _vtx_attrs;};
+            inline rhi::SampleCount get_sample_count() const { return _sample_count;};
+            inline uint32_t get_color_attachment_count() const { return _color_attachment_count;};
             uint64_t get_val();
 
             std::vector<std::string> get_defines() const;
@@ -75,6 +79,8 @@ namespace zr {
             LightInfo _light_info;
             sg::Material::MaterialAbility _material_ability;
             std::vector<std::vector<sg::VertexAttribute>> _vtx_attrs;
+            rhi::SampleCount _sample_count{rhi::SampleCount::SC_COUNT_1};
+            uint32_t _color_attachment_count{1};
         };
         
         class Pipeline {
@@ -181,6 +187,7 @@ namespace zr {
             virtual void create_vtx_input_state() override;
             virtual void create_shader_stage() override;
             virtual void create_pipeline_layout() override;
+            void build_rhi_pipeline();
         private:
             uint32_t _stride{5};
         };

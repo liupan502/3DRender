@@ -122,6 +122,12 @@ void Texture::upload_data_internal() {
     ci.mip_num = tc.mipmap_level_count;
     ci.layer_num = tc.layer_count;
 
+    // 需要生成 mipmap 时，update_data 会把该纹理自身作为 blit 源，
+    // 因此声明 CpuReadable 让后端加上 TRANSFER_SRC 用途。
+    if (tc.mipmap_level_count > 1) {
+        ci.flags |= rhi::TextureCreateFlagBit::CpuReadable;
+    }
+
     bool cubemap_enabled = tc.st == rhi::TextureType::TextureCube || 
             tc.st == rhi::TextureType::TextureCubeArray;
 

@@ -99,11 +99,12 @@ UniformBufferObject LightRenderer::create_uniform_buffer_obj(std::shared_ptr<sg:
 }
 
 std::shared_ptr<Pipeline> LightRenderer::get_pipeline(std::shared_ptr<sg::Node> node, 
-            const LightInfo& light_info) {
+            const LightInfo& light_info, rhi::SampleCount sample_count, uint32_t color_attachment_count) {
     std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
     core::LightInfo node_light_info = material->get_ability().enable_light ? light_info : core::LightInfo();
     auto pipeline = get_pipeline_mgr()->get_pipeline(node_light_info, material,
-                                                                        node->get_mesh()->get_vtx_attrs()); 
+                                                                        node->get_mesh()->get_vtx_attrs(),
+                                                                        sample_count, color_attachment_count); 
     return pipeline;                                                                               
 
 }
@@ -135,6 +136,13 @@ void LightRenderer::render_scene(sg::Scene* scene,
     }
     
     uint32_t active_idx = 0;
+
+    rhi::SampleCount sample_count = res.render_target
+            ? res.render_target->get_sample_count()
+            : rhi::SampleCount::SC_COUNT_1;
+    uint32_t color_attachment_count = res.render_target
+            ? res.render_target->get_color_attachment_count()
+            : 1;
 
     auto render_mesh = [&](std::shared_ptr<Pipeline> pipeline, std::shared_ptr<sg::Mesh> mesh, uint16_t instance_count, std::shared_ptr<core::DescriptorSet> desc_set) {
         auto primitive = mesh->render_primitive();
@@ -205,7 +213,7 @@ void LightRenderer::render_scene(sg::Scene* scene,
 
             auto node = node_arrs[i][0];
             std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-            auto pipeline = get_pipeline(node, light_info);
+            auto pipeline = get_pipeline(node, light_info, sample_count, color_attachment_count);
             std::shared_ptr<core::DescriptorSet> desc_set = node->get_desc_set(pipeline);
 
             std::shared_ptr<sg::Texture> tex_diffuse = material->get_tex(sg::TEXTURE_TYPE_DIFFUSE);
@@ -251,7 +259,7 @@ void LightRenderer::render_scene(sg::Scene* scene,
         for (uint16_t i = 0; i < node_arrs.size(); i++) {
 
             auto node = node_arrs[i][0];
-            auto pipeline = get_pipeline(node, light_info);
+            auto pipeline = get_pipeline(node, light_info, sample_count, color_attachment_count);
             std::shared_ptr<sg::Mesh> mesh = node->get_mesh();
             uint16_t instance_count = node_arrs[i].size();
             auto desc_set = node->get_desc_set(pipeline);

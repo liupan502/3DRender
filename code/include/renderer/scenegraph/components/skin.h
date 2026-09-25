@@ -23,7 +23,7 @@ namespace zr {
             inline void reset_pre_joints() { _has_pre_joints = false; };
             inline void set_joint_nodes(std::vector<std::shared_ptr<sg::Node>>& joint_nodes) { _joint_nodes = joint_nodes;};
             inline std::shared_ptr<core::UniformBuffer> get_palette_matrices_buf() const { return _palette_matrices_buf;};
-            virtual void upload_data(std::shared_ptr<core::Device> device) override;
+            virtual void upload_data() override;
             virtual std::type_index get_type() const override { return std::type_index(typeid(Skin)); };
         private:
             std::vector<glm::mat4> _inverse_bind_mats;

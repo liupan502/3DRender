@@ -28,7 +28,9 @@ namespace zr{
         public:
             PipelineManager() : _create_pipeline(nullptr){ } ;
             std::shared_ptr<Pipeline> get_pipeline(LightInfo light_info, std::shared_ptr<sg::Material> material,
-                                                   std::vector<std::vector<sg::VertexAttribute>> vtx_attrs);
+                                                   std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
+                                                   rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_1,
+                                                   uint32_t color_attachment_count = 1);
 
             inline void set_pipeline_create(CreatePipelineFunc cp) {
                 _create_pipeline = cp;

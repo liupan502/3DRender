@@ -28,7 +28,7 @@ namespace zr{
             inline const std::string& name() const { return _name;};
             inline Node* get_node() {return _node;};
             inline void set_node(Node* node) { _node = node; };
-            virtual void upload_data(std::shared_ptr<core::Device> device) {};
+            virtual void upload_data() {};
             virtual void update() {};
         protected:
             bool _has_uploaded{false};

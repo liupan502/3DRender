@@ -10,8 +10,10 @@ using namespace zr::core;
 
 std::shared_ptr<Pipeline> PipelineManager::get_pipeline(LightInfo light_info,
                                                         std::shared_ptr<sg::Material> material,
-                                                        std::vector<std::vector<sg::VertexAttribute>> vtx_attrs) {
-    PipelineFeature feature(light_info, material, vtx_attrs);
+                                                        std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
+                                                        rhi::SampleCount sample_count,
+                                                        uint32_t color_attachment_count) {
+    PipelineFeature feature(light_info, material, vtx_attrs, sample_count, color_attachment_count);
     uint64_t key = feature.get_val();
     if (_pipeline_map.find(feature) == _pipeline_map.end()) {
         auto pipeline = create_pipeline(feature);

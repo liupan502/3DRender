@@ -46,7 +46,9 @@ void QuadRenderer::prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass
 void QuadRenderer::prepare_desc(FgRenderPass* renderpass, const PassResources& res) {
     if (!_desc_set) {
         _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
-                                    std::vector<std::vector<sg::VertexAttribute>>());
+                                    std::vector<std::vector<sg::VertexAttribute>>(),
+                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
+                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
         _desc_set = _pipeline->get_available_desc_set();
     }
 
@@ -89,6 +91,7 @@ QuadPipeline::QuadPipeline(
     create_depth_stencil_state();
 
     _ci.viewport = {0, 0, 0, 0};
+    _ci.sample_count = feature.get_sample_count();
     _ci.descriptor_set_layout = _desc_layout->get_rhi_layout();
     _rhi_pipeline = rhi::rhi_instance->create_graphics_pipeline(_ci);
 }

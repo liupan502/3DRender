@@ -55,7 +55,21 @@ VkImageUsageFlags VulkanTexture::texture_flags_to_vk_usage(TextureCreateFlags fl
         usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (flags & static_cast<TextureCreateFlags>(TextureCreateFlagBit::InputAttachmentRead))
         usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+    if (flags & static_cast<TextureCreateFlags>(TextureCreateFlagBit::CpuReadable))
+        usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     return usage;
+}
+
+VkImageLayout VulkanTexture::get_final_layout() const {
+    if (_vk_usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    if (_vk_usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+        return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    if (_vk_usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    if (_vk_usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)
+        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 }
 
 void VulkanTexture::create_image() {
@@ -355,7 +369,8 @@ void VulkanTexture::update_data(unsigned char* data, uint32_t size,
         uint16_t depth;
     };
 
-    auto blit = [this](VkImage src_vk_image,
+    VkImageLayout final_layout = get_final_layout();
+    auto blit = [this, final_layout](VkImage src_vk_image,
                  const BlitParams& src_blit_params, 
                  const BlitParams& dst_blit_params,
                  std::shared_ptr<zr::core::CommandBuffer> cmd_buf) {
@@ -365,22 +380,22 @@ void VulkanTexture::update_data(unsigned char* data, uint32_t size,
         vk_image_blit.srcSubresource.baseArrayLayer = src_blit_params.base_layer;
         vk_image_blit.srcSubresource.mipLevel = src_blit_params.mip_level;
         vk_image_blit.srcSubresource.aspectMask = format_to_aspect_mask(get_vk_format());
-        vk_image_blit.srcOffsets[0].x = src_blit_params.width;
-        vk_image_blit.srcOffsets[0].y = src_blit_params.height;
+        vk_image_blit.srcOffsets[0].x = 0;
+        vk_image_blit.srcOffsets[0].y = 0;
         vk_image_blit.srcOffsets[0].z = 0;
-        // vk_image_blit.srcOffsets[1].x = src_blit_params.width;
-        // vk_image_blit.srcOffsets[1].y = src_blit_params.height;
+        vk_image_blit.srcOffsets[1].x = src_blit_params.width;
+        vk_image_blit.srcOffsets[1].y = src_blit_params.height;
         vk_image_blit.srcOffsets[1].z = 1;
 
         vk_image_blit.dstSubresource.layerCount = 1;
         vk_image_blit.dstSubresource.baseArrayLayer = dst_blit_params.base_layer;
         vk_image_blit.dstSubresource.mipLevel = dst_blit_params.mip_level;
         vk_image_blit.dstSubresource.aspectMask = format_to_aspect_mask(get_vk_format());
-        vk_image_blit.dstOffsets[0].x = dst_blit_params.width;
-        vk_image_blit.dstOffsets[0].y = dst_blit_params.height;
+        vk_image_blit.dstOffsets[0].x = 0;
+        vk_image_blit.dstOffsets[0].y = 0;
         vk_image_blit.dstOffsets[0].z = 0;
-        // vk_image_blit.dstOffsets[1].x = dst_blit_params.width;
-        // vk_image_blit.dstOffsets[1].y = dst_blit_params.height;
+        vk_image_blit.dstOffsets[1].x = dst_blit_params.width;
+        vk_image_blit.dstOffsets[1].y = dst_blit_params.height;
         vk_image_blit.dstOffsets[1].z = 1;
 
         transition_image_layout_internal(get_vk_format(), VK_IMAGE_LAYOUT_UNDEFINED,
@@ -391,6 +406,10 @@ void VulkanTexture::update_data(unsigned char* data, uint32_t size,
         transition_image_layout_internal(get_vk_format(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cmd_buf, dst_blit_params.mip_level, 1,
                                      vk_image_blit.dstSubresource.baseArrayLayer, 1);
+        // 源 mip 已使用完毕，立即转为最终布局
+        transition_image_layout_internal(get_vk_format(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            final_layout, cmd_buf, src_blit_params.mip_level, 1,
+                                     vk_image_blit.srcSubresource.baseArrayLayer, 1);
     };
 
     int width = _create_info.width;
@@ -405,21 +424,29 @@ void VulkanTexture::update_data(unsigned char* data, uint32_t size,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cmd_buf, mip_level, 1, base_layer, 1);
         auto region = create_buffer_image_copy(mip_level, base_layer);
         copy_buffer_to_image(stage_buf->get(), cmd_buf, {region});
-        transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, cmd_buf, mip_level, 1, base_layer, 1);
 
-        for (int i = 0; i < num; ++i) {
-            int src_idx = i + mip_level;
-            int dst_idx = src_idx + 1;
-            BlitParams src_blit_params{base_layer, (uint16_t)(src_idx), (uint16_t)(width >> (src_idx)), (uint16_t)(height >> (src_idx)), 1};
-            BlitParams dst_blit_params{base_layer, (uint16_t)(dst_idx), (uint16_t)(width >> (dst_idx)), (uint16_t)(height >> (dst_idx)), 1};
-            blit(_vk_image, src_blit_params, dst_blit_params, cmd_buf);
+        if (num > 0) {
+            // base mip 作为第一级 blit 的源
+            transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cmd_buf, mip_level, 1, base_layer, 1);
+
+            for (int i = 0; i < num; ++i) {
+                int src_idx = i + mip_level;
+                int dst_idx = src_idx + 1;
+                BlitParams src_blit_params{base_layer, (uint16_t)(src_idx), (uint16_t)(width >> (src_idx)), (uint16_t)(height >> (src_idx)), 1};
+                BlitParams dst_blit_params{base_layer, (uint16_t)(dst_idx), (uint16_t)(width >> (dst_idx)), (uint16_t)(height >> (dst_idx)), 1};
+                blit(_vk_image, src_blit_params, dst_blit_params, cmd_buf);
+            }
+
+            // 最后一个 mip 只作过目的、仍在 TRANSFER_SRC，转为最终布局
+            transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    final_layout, cmd_buf, (uint16_t)(mip_level + num), 1, base_layer, 1);
+        } else {
+            transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    final_layout, cmd_buf, mip_level, 1, base_layer, 1);
         }
     };
-    int count = num > 0 ? num : 1;
-    for (int i = 0; i < count; ++i) {
-        device->get_cmd_pool()->execute_single_cmd(fn);
-    }
+    device->get_cmd_pool()->execute_single_cmd(fn);
     
 }
 

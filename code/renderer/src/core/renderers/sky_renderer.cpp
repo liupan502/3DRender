@@ -38,7 +38,9 @@ SkyRenderInfo::SkyRenderInfo() {
 void TransmittanceLutRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& res) {
     if (!_desc_set) {
         _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
-                                    std::vector<std::vector<sg::VertexAttribute>>());
+                                    std::vector<std::vector<sg::VertexAttribute>>(),
+                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
+                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
         _desc_set = _pipeline->get_available_desc_set();
     }
 
@@ -104,7 +106,9 @@ CreatePipelineFunc SkyViewLutRenderer::get_pipeline_creator() {
 void SkyViewLutRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& res) {
     if (!_desc_set) {
         _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
-                                    std::vector<std::vector<sg::VertexAttribute>>());
+                                    std::vector<std::vector<sg::VertexAttribute>>(),
+                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
+                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
         _desc_set = _pipeline->get_available_desc_set();
     }
 

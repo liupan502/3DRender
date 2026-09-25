@@ -39,7 +39,9 @@ CreatePipelineFunc BloomDownSampleRenderer::get_pipeline_creator() {
 void BloomDownSampleRenderer::prepare_desc(FgRenderPass* renderpass, const PassResources& res) {
     if (!_desc_set) {
         _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
-                                    std::vector<std::vector<sg::VertexAttribute>>());
+                                    std::vector<std::vector<sg::VertexAttribute>>(),
+                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
+                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
         _desc_set = _pipeline->get_available_desc_set();
         
         _param_uniform_buf = std::make_shared<UniformBuffer>(51, sizeof(Parameters)); 
@@ -93,7 +95,9 @@ CreatePipelineFunc BloomUpSampleRenderer::get_pipeline_creator() {
 void BloomUpSampleRenderer::prepare_desc(FgRenderPass* renderpass, const PassResources& res) {
     if (!_desc_set) {
         _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
-                                    std::vector<std::vector<sg::VertexAttribute>>());
+                                    std::vector<std::vector<sg::VertexAttribute>>(),
+                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
+                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
         _desc_set = _pipeline->get_available_desc_set();
         
         _param_uniform_buf = std::make_shared<UniformBuffer>(61, sizeof(Parameters)); 

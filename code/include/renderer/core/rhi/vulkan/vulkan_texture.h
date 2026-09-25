@@ -50,6 +50,7 @@ private:
     VkImageType texture_type_to_vk_image_type(TextureType type) const;
     VkImageViewType texture_type_to_vk_image_view_type(TextureType type) const;
     VkImageUsageFlags texture_flags_to_vk_usage(TextureCreateFlags flags) const;
+    VkImageLayout get_final_layout() const;
 
     void transition_image_layout_internal(VkFormat fmt,
                                           VkImageLayout old_layout, VkImageLayout new_layout,

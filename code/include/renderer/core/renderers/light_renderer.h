@@ -27,7 +27,8 @@ namespace core {
         UniformBufferObject create_uniform_buffer_obj(std::shared_ptr<sg::Node> node,
                         std::shared_ptr<sg::Camera> camera);
 
-        std::shared_ptr<Pipeline> get_pipeline(std::shared_ptr<sg::Node> node, const LightInfo& light_info);                
+        std::shared_ptr<Pipeline> get_pipeline(std::shared_ptr<sg::Node> node, const LightInfo& light_info,
+                        rhi::SampleCount sample_count, uint32_t color_attachment_count);                
 
         private:
         std::shared_ptr<UniformBuffer> _uniform_buf;
