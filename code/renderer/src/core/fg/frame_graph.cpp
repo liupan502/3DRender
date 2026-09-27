@@ -72,6 +72,7 @@ void FrameGraph::execute() {
         }
 
         rhi::RenderTargetCreateInfo ci;
+        ci.is_swapchain = (_swapchain_pass_name == _ordered_passes[i]);
         auto outputs = pass->get_outputs();
         for (auto& tex_name : outputs) {
             if (_tex_res_map.find(tex_name) == _tex_res_map.end()) continue;
@@ -384,6 +385,18 @@ rhi::TextureRef FrameGraph::get_texture_handle(const std::string& tex_name) {
     auto hit = _tex_handle_map.find(img_name);
     if (hit == _tex_handle_map.end()) return nullptr;
     return hit->second;
+}
+
+void FrameGraph::set_swapchain_texture(rhi::TextureRef tex) {
+    if (_swapchain_pass_name.empty()) return;
+    auto pass_it = _render_pass_map.find(_swapchain_pass_name);
+    if (pass_it == _render_pass_map.end()) return;
+    const auto& color_outputs = pass_it->second->get_color_outputs();
+    if (color_outputs.empty()) return;
+    auto tex_res_it = _tex_res_map.find(color_outputs[0]);
+    if (tex_res_it == _tex_res_map.end()) return;
+    const auto& img_name = tex_res_it->second->get_attachment_info().img_name;
+    _tex_handle_map[img_name] = tex;
 }
 
 std::shared_ptr<rhi::Texture> FrameGraph::get_image(const std::string& img_name, uint8_t idx) {

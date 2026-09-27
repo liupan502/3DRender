@@ -92,6 +92,7 @@ QuadPipeline::QuadPipeline(
 
     _ci.viewport = {0, 0, 0, 0};
     _ci.sample_count = feature.get_sample_count();
+    _ci.cull_mode = rhi::CullMode::CM_NONE;
     _ci.descriptor_set_layout = _desc_layout->get_rhi_layout();
     _rhi_pipeline = rhi::rhi_instance->create_graphics_pipeline(_ci);
 }

@@ -46,6 +46,8 @@ namespace zr {
 
             rhi::TextureRef get_texture_handle(const std::string& tex_name);
 
+            void set_swapchain_texture(rhi::TextureRef tex);
+
             protected:
 
             void order_passes();

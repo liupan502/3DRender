@@ -271,6 +271,7 @@ namespace rhi {
         std::vector<Attachment> color_attachments;
         Attachment depth_attachment;
         Attachment stencil_attachment;
+        bool is_swapchain = false;
     };
 
     class RenderTarget : public Resource {

@@ -9,6 +9,8 @@
 #include <core/vk_common.h>
 #include <core/command_pool.h>
 #include <core/command_buffer.h>
+#include <core/swapchain.h>
+#include <core/image.h>
 
 #ifdef PLATFORM_ANDROID
 #include <android/native_window.h>
@@ -37,6 +39,14 @@ VkFormat color_format_to_vk(ColorFormat fmt) {
         case ColorFormat::B8G8R8A8_SRGB:             return VK_FORMAT_B8G8R8A8_SRGB;
         case ColorFormat::R16G16B16A16_UINT:         return VK_FORMAT_R16G16B16A16_UINT;
         default:                                    return VK_FORMAT_UNDEFINED;
+    }
+}
+
+ColorFormat vk_format_to_rhi_color(VkFormat fmt) {
+    switch (fmt) {
+        case VK_FORMAT_B8G8R8A8_SRGB: return ColorFormat::B8G8R8A8_SRGB;
+        case VK_FORMAT_R8G8B8A8_SRGB: return ColorFormat::R8G8B8A8_SRGB;
+        default:                      return ColorFormat::R8G8B8A8_SRGB;
     }
 }
 
@@ -156,6 +166,39 @@ GraphicsPipelineRef VulkanRHI::create_graphics_pipeline(const GraphicsPipelineCr
 
 RenderTargetRef VulkanRHI::create_render_target(const RenderTargetCreateInfo& info) {
     return std::make_shared<vulkan::VulkanRenderTarget>(_context, info);
+}
+
+TextureRef VulkanRHI::get_swapchain_texture() {
+    auto swapchain = _context->get_swapchain();
+    auto& images = swapchain->get_display_images();
+    if (_current_image_index >= images.size()) {
+        return nullptr;
+    }
+
+    // Cache the wrapped texture per swapchain image index.
+    if (_swapchain_textures.size() < images.size()) {
+        _swapchain_textures.resize(images.size());
+    }
+    if (_swapchain_textures[_current_image_index]) {
+        return _swapchain_textures[_current_image_index];
+    }
+
+    VkImage vk_image = *images[_current_image_index]->get();
+    auto extent = swapchain->get_display_size();
+
+    TextureCreateInfo ci;
+    ci.width = extent.width;
+    ci.height = extent.height;
+    ci.depth = 1;
+    ci.layer_num = 1;
+    ci.mip_num = 1;
+    ci.type = TextureType::Texture2D;
+    ci.format = vk_format_to_rhi_color(swapchain->get_suitable_format());
+    ci.flags = TextureCreateFlagBit::RenderTargetable | 0;
+
+    auto tex = std::make_shared<vulkan::VulkanTexture>(_context, ci, vk_image);
+    _swapchain_textures[_current_image_index] = tex;
+    return tex;
 }
 
 DescriptorSetLayoutRef VulkanRHI::create_descriptor_set_layout(const DescriptorSetLayoutCreateInfo& ci) {
@@ -289,6 +332,7 @@ VkRenderPass VulkanRHI::get_or_create_render_pass(const RenderTargetCreateInfo& 
         key.depth_attachment.load_op = rt_ci.depth_attachment.first.load_op;
         key.depth_attachment.store_op = rt_ci.depth_attachment.first.store_op;
     }
+    key.is_swapchain = rt_ci.is_swapchain;
 
     auto it = _render_pass_cache.find(key);
     if (it != _render_pass_cache.end()) {
@@ -311,7 +355,8 @@ VkRenderPass VulkanRHI::get_or_create_render_pass(const RenderTargetCreateInfo& 
         desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         desc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        desc.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        desc.finalLayout = rt_ci.is_swapchain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+                                              : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         attachments.push_back(desc);
 
         VkAttachmentReference ref{};

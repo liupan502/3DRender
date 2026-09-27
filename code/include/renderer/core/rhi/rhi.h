@@ -43,6 +43,8 @@ namespace rhi
     
         virtual RenderTargetRef create_render_target(const RenderTargetCreateInfo& info) = 0;
 
+        virtual TextureRef get_swapchain_texture() = 0;
+
         virtual DescriptorSetLayoutRef create_descriptor_set_layout(const DescriptorSetLayoutCreateInfo& ci) = 0;
 
         virtual DescriptorSetRef create_descriptor_set(DescriptorSetLayoutRef layout) = 0;

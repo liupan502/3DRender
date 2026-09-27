@@ -86,6 +86,7 @@ void MultiPassRenderer::render_scene(std::shared_ptr<sg::Scene> scene) {
     if (!rhi::rhi_instance->begin_frame()) {
         return;
     }
+    _fg->set_swapchain_texture(rhi::rhi_instance->get_swapchain_texture());
     _fg->execute(/*active_frame_idx*/);
     rhi::rhi_instance->end_frame();
 
@@ -228,7 +229,10 @@ void MultiPassRenderer::add_output_pass() {
     output_pass->add_texture_sample(tex_sample_name);
     std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
     rhi::AttachmentInfo color_output_info{};
-    color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
+    // Keep the final output format consistent with the swapchain image it renders into.
+    color_output_info.fmt = (sc->get_suitable_format() == VK_FORMAT_B8G8R8A8_SRGB)
+                          ? rhi::ColorFormat::B8G8R8A8_SRGB
+                          : rhi::ColorFormat::R8G8B8A8_SRGB;
     color_output_info.depth = 1;
     color_output_info.width = sc->get_display_size().width;
     color_output_info.height = sc->get_display_size().height;

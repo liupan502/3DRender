@@ -28,11 +28,14 @@ namespace rhi {
 
         std::vector<AttDesc> color_attachments;
         AttDesc depth_attachment;
+        bool is_swapchain = false;
 
         bool operator<(const RenderPassKey& rhs) const {
             if (color_attachments != rhs.color_attachments)
                 return color_attachments < rhs.color_attachments;
-            return depth_attachment < rhs.depth_attachment;
+            if (depth_attachment < rhs.depth_attachment) return true;
+            if (rhs.depth_attachment < depth_attachment) return false;
+            return is_swapchain < rhs.is_swapchain;
         }
     };
 
@@ -62,6 +65,8 @@ namespace rhi {
         GraphicsPipelineRef create_graphics_pipeline(const GraphicsPipelineCreateInfo& info) override;
     
         RenderTargetRef create_render_target(const RenderTargetCreateInfo& info) override;
+
+        TextureRef get_swapchain_texture() override;
     
         DescriptorSetLayoutRef create_descriptor_set_layout(const DescriptorSetLayoutCreateInfo& ci) override;
 
@@ -97,5 +102,6 @@ namespace rhi {
         std::map<std::pair<vulkan::VulkanGraphicsPipeline*, VkRenderPass>, VkPipeline> _pipeline_cache;
         std::map<RenderPassKey, VkRenderPass> _render_pass_cache;
         std::map<std::pair<VkRenderPass, std::vector<VkImageView>>, VkFramebuffer> _framebuffer_cache;
+        std::vector<TextureRef> _swapchain_textures;
     };
 }
