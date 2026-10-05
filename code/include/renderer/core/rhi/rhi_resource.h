@@ -169,6 +169,31 @@ namespace rhi {
         ShaderModuleCreateInfo _ci;
     };
 
+    enum class VertexAttribute : uint8_t {
+        None = 0,
+        Position = 1,
+        UV = 2,
+        Normal = 3,
+        Color = 4,
+        Tangent = 5,
+        Bitangent = 6,
+        Joint8 = 7,
+        Joint16 = 8,
+        Weight = 9,
+    };
+
+    ColorFormat get_vertex_attribute_format(VertexAttribute attribute);
+
+    struct VertexBuffer {
+        std::shared_ptr<Buffer> buffer;
+        VertexAttribute attribute = VertexAttribute::None;
+        uint32_t binding = 0;
+        uint32_t location = 0;
+        uint32_t offset = 0;
+        uint32_t stride = 0;
+        ColorFormat format = ColorFormat::None;
+    };
+
     struct VertexAttributeDesc {
         uint32_t location = 0;
         uint32_t binding = 0;
@@ -305,7 +330,7 @@ namespace rhi {
     };
 
     struct RenderPrimitive {
-        std::shared_ptr<Buffer> vtx_buf;
+        std::vector<VertexBuffer> vtx_bufs;
         std::shared_ptr<Buffer> idx_buf;
         std::shared_ptr<DescriptorSet> desc_set;
     };

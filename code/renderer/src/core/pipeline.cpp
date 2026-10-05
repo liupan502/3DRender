@@ -253,47 +253,32 @@ void BasePipeline::create_shader_stage() {
     _shader_cis.push_back(frag_ci);
 }
 
-VkFormat get_data_format(zr::sg::VertexAttributeType type) {
-    VkFormat fmt;
+VkFormat get_data_format(rhi::VertexAttribute type) {
     switch (type) {
-        case zr::sg::VERTEX_ATTRI_POS:
-            fmt = VK_FORMAT_R32G32B32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_UV:
-            fmt = VK_FORMAT_R32G32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_COLOR:
-            fmt = VK_FORMAT_R32G32B32A32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_NORMAL:
-            fmt = VK_FORMAT_R32G32B32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_JOINT_8:
-            fmt = VK_FORMAT_R8G8B8_UINT;
-            break;
-        case zr::sg::VERTEX_ATTRI_JOINT_16:
-            fmt = VK_FORMAT_R16G16B16A16_UINT;
-            break;
-        case zr::sg::VERTEX_ATTRI_WEIGHT:
-            fmt = VK_FORMAT_R32G32B32A32_SFLOAT;
-            break;
+        case rhi::VertexAttribute::Position:
+            return VK_FORMAT_R32G32B32_SFLOAT;
+        case rhi::VertexAttribute::UV:
+            return VK_FORMAT_R32G32_SFLOAT;
+        case rhi::VertexAttribute::Color:
+            return VK_FORMAT_R32G32B32A32_SFLOAT;
+        case rhi::VertexAttribute::Normal:
+        case rhi::VertexAttribute::Tangent:
+        case rhi::VertexAttribute::Bitangent:
+            return VK_FORMAT_R32G32B32_SFLOAT;
+        case rhi::VertexAttribute::Joint8:
+            return VK_FORMAT_R8G8B8_UINT;
+        case rhi::VertexAttribute::Joint16:
+            return VK_FORMAT_R16G16B16A16_UINT;
+        case rhi::VertexAttribute::Weight:
+            return VK_FORMAT_R32G32B32A32_SFLOAT;
+        case rhi::VertexAttribute::None:
         default:
-            break;
+            return VK_FORMAT_R32G32B32_SFLOAT;
     }
-    return fmt;
 }
 
-static rhi::ColorFormat get_rhi_data_format(zr::sg::VertexAttributeType type) {
-    switch (type) {
-        case zr::sg::VERTEX_ATTRI_POS:      return rhi::ColorFormat::R32G32B32_SFLOAT;
-        case zr::sg::VERTEX_ATTRI_UV:       return rhi::ColorFormat::R32G32_SFLOAT;
-        case zr::sg::VERTEX_ATTRI_COLOR:    return rhi::ColorFormat::R32G32B32A32_SFLOAT;
-        case zr::sg::VERTEX_ATTRI_NORMAL:   return rhi::ColorFormat::R32G32B32_SFLOAT;
-        case zr::sg::VERTEX_ATTRI_JOINT_8:  return rhi::ColorFormat::R8G8B8_UINT;
-        case zr::sg::VERTEX_ATTRI_JOINT_16: return rhi::ColorFormat::R16G16B16A16_UINT;
-        case zr::sg::VERTEX_ATTRI_WEIGHT:   return rhi::ColorFormat::R32G32B32A32_SFLOAT;
-        default:                            return rhi::ColorFormat::R32G32B32_SFLOAT;
-    }
+static rhi::ColorFormat get_rhi_data_format(rhi::VertexAttribute type) {
+    return rhi::get_vertex_attribute_format(type);
 }
 
 static rhi::CullMode to_rhi_cull_mode(uint32_t cull_mode) {

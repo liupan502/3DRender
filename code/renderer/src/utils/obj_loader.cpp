@@ -50,9 +50,9 @@ void ObjLoader::create_mesh(const tinyobj::ObjReader &reader, const tinyobj::sha
                             std::shared_ptr<sg::Node> node) {
     std::shared_ptr<sg::DynamicMesh> mesh = node->add_component<sg::DynamicMesh>();
     std::vector<std::vector<sg::VertexAttribute>> vtx_attrs(1, std::vector<sg::VertexAttribute>());
-    vtx_attrs[0].emplace_back(sg::VertexAttribute(8 * sizeof(float), 0, sg::VertexAttributeType::VERTEX_ATTRI_POS));
-    vtx_attrs[0].emplace_back(sg::VertexAttribute{8 * sizeof(float), sizeof(float) * 3, sg::VertexAttributeType::VERTEX_ATTRI_UV});
-    vtx_attrs[0].emplace_back(sg::VertexAttribute{8 * sizeof(float), sizeof(float) * 5, sg::VertexAttributeType::VERTEX_ATTRI_NORMAL});
+    vtx_attrs[0].emplace_back(sg::VertexAttribute(8 * sizeof(float), 0, rhi::VertexAttribute::Position));
+    vtx_attrs[0].emplace_back(sg::VertexAttribute{8 * sizeof(float), sizeof(float) * 3, rhi::VertexAttribute::UV});
+    vtx_attrs[0].emplace_back(sg::VertexAttribute{8 * sizeof(float), sizeof(float) * 5, rhi::VertexAttribute::Normal});
 
     mesh->set_vtx_attrs(vtx_attrs);
 

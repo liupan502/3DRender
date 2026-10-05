@@ -108,35 +108,35 @@ GltfNode::~GltfNode() {
 }
 
 bool GltfNode::parse_attribute(const cgltf_attribute& attribute, std::shared_ptr<Mesh> sg_mesh) {
-    VertexAttributeType sg_attri_type;
+    rhi::VertexAttribute sg_attri_type;
     switch(attribute.type) {
         case cgltf_attribute_type_position:
-            sg_attri_type = VERTEX_ATTRI_POS;
+            sg_attri_type = rhi::VertexAttribute::Position;
             break;
         case cgltf_attribute_type_normal:
-            sg_attri_type = VERTEX_ATTRI_NORMAL;
+            sg_attri_type = rhi::VertexAttribute::Normal;
             break;
         case cgltf_attribute_type_texcoord:
-            sg_attri_type = VERTEX_ATTRI_UV;
+            sg_attri_type = rhi::VertexAttribute::UV;
             break;
         case cgltf_attribute_type_joints:
             if (attribute.data->component_type == cgltf_component_type_r_8u) {
-                sg_attri_type = VERTEX_ATTRI_JOINT_8;
+                sg_attri_type = rhi::VertexAttribute::Joint8;
             }
             else {
-                sg_attri_type = VERTEX_ATTRI_JOINT_16;
+                sg_attri_type = rhi::VertexAttribute::Joint16;
             }
             break;
         case cgltf_attribute_type_weights:
-            sg_attri_type = VERTEX_ATTRI_WEIGHT;
+            sg_attri_type = rhi::VertexAttribute::Weight;
             break;
         default:
-            sg_attri_type = VERTEX_ATTRI_NONE;
+            sg_attri_type = rhi::VertexAttribute::None;
             break;
     }
 
     // unsupport attribute
-    if (sg_attri_type == VERTEX_ATTRI_NONE) {
+    if (sg_attri_type == rhi::VertexAttribute::None) {
         return true;
     }
     if (_buf_view_idx_map.find(attribute.data->buffer_view) == _buf_view_idx_map.end()) {
@@ -240,7 +240,7 @@ void GltfNode::add_vtx_bufs(std::shared_ptr<StaticMesh> sg_mesh) {
                 _vertex_attrs[i][j].offset = 0;
                 _vertex_attrs.emplace_back(std::vector<VertexAttribute>(1, _vertex_attrs[i][j]));
 
-                if (_vertex_attrs[i][j].type == VERTEX_ATTRI_WEIGHT) {
+                if (_vertex_attrs[i][j].type == rhi::VertexAttribute::Weight) {
                     float* tmp_ptr = (float*)(mesh_buf.ptr);
                     float a = tmp_ptr[0] + 0.5;
                 }

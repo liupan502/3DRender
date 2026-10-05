@@ -17,26 +17,16 @@ namespace zr {
 
     namespace sg {
 
-        enum VertexAttributeType {
-            VERTEX_ATTRI_NONE = 0,
-            VERTEX_ATTRI_POS = 1,
-            VERTEX_ATTRI_NORMAL = 1 << 1,
-            VERTEX_ATTRI_UV = 1 << 2,
-            VERTEX_ATTRI_COLOR = 1 << 3,
-            VERTEX_ATTRI_JOINT_8 = 1 << 4,
-            VERTEX_ATTRI_JOINT_16 = 1 << 5,
-            VERTEX_ATTRI_WEIGHT = 1 << 6,
-            VERTEX_ATTRI_MAX = 1 << 31
-        };
-
         class VertexAttribute {
         public:
-            VertexAttribute(uint32_t stride = 0, uint32_t offset = 0, VertexAttributeType type = VERTEX_ATTRI_POS, uint32_t buf_idx = 0);
+            VertexAttribute(uint32_t stride = 0, uint32_t offset = 0,
+                            rhi::VertexAttribute type = rhi::VertexAttribute::Position,
+                            uint32_t buf_idx = 0);
             uint32_t stride = 0;
             uint32_t offset = 0;
             uint32_t location = 0;
             uint32_t buf_idx = 0;
-            VertexAttributeType type;
+            rhi::VertexAttribute type;
 
             bool operator < (const VertexAttribute& other) const;
         };

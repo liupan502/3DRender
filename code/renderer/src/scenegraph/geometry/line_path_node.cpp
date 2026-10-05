@@ -15,8 +15,8 @@ LinePathNode::LinePathNode(const std::string &name, const std::vector<float> lin
     std::vector<DynamicMesh::Vertex>& vertices = mesh->get_vertices();
 
     std::vector<std::vector<VertexAttribute>> vtx_attrs(1, std::vector<VertexAttribute>());
-    vtx_attrs[0].emplace_back(VertexAttribute(5 * sizeof(float), 0, VERTEX_ATTRI_POS));
-    vtx_attrs[0].emplace_back(VertexAttribute{5 * sizeof(float), sizeof(float) * 3, VERTEX_ATTRI_UV});
+    vtx_attrs[0].emplace_back(VertexAttribute(5 * sizeof(float), 0, rhi::VertexAttribute::Position));
+    vtx_attrs[0].emplace_back(VertexAttribute{5 * sizeof(float), sizeof(float) * 3, rhi::VertexAttribute::UV});
     mesh->set_vtx_attrs(vtx_attrs);
     float pre_normal_x = 0.0f;
     float pre_normal_y = 0.0f;

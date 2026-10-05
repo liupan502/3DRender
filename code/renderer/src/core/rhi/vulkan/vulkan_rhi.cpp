@@ -11,6 +11,7 @@
 #include <core/command_buffer.h>
 #include <core/swapchain.h>
 #include <core/image.h>
+#include <vector>
 
 #ifdef PLATFORM_ANDROID
 #include <android/native_window.h>
@@ -476,10 +477,45 @@ void VulkanRHI::draw(GraphicsPipelineRef pipeline, const RenderPrimitive& primit
             vk_pipeline->get_layout(), 0, 1, &vk_desc_set, 0, nullptr);
     }
 
-    VkDeviceSize offset = 0;
-    auto vk_vtx_buf = std::static_pointer_cast<vulkan::VulkanBuffer>(primitive.vtx_buf);
-    VkBuffer vk_buf = vk_vtx_buf->get();
-    vkCmdBindVertexBuffers(_cmd_buf->get(), 0, 1, &vk_buf, &offset);
+    uint32_t max_binding = 0;
+    for (const auto& vtx_buf : primitive.vtx_bufs) {
+        if (vtx_buf.buffer && vtx_buf.binding > max_binding) {
+            max_binding = vtx_buf.binding;
+        }
+    }
+
+    std::vector<VkBuffer> buffers_by_binding(max_binding + 1, VK_NULL_HANDLE);
+    for (const auto& vtx_buf : primitive.vtx_bufs) {
+        if (!vtx_buf.buffer) {
+            continue;
+        }
+        if (buffers_by_binding[vtx_buf.binding] != VK_NULL_HANDLE) {
+            continue;
+        }
+        auto vk_vtx_buf = std::static_pointer_cast<vulkan::VulkanBuffer>(vtx_buf.buffer);
+        buffers_by_binding[vtx_buf.binding] = vk_vtx_buf->get();
+    }
+
+    uint32_t i = 0;
+    while (i < buffers_by_binding.size()) {
+        if (buffers_by_binding[i] == VK_NULL_HANDLE) {
+            ++i;
+            continue;
+        }
+
+        uint32_t segment_first = i;
+        std::vector<VkBuffer> segment_buffers;
+        std::vector<VkDeviceSize> segment_offsets;
+        while (i < buffers_by_binding.size() && buffers_by_binding[i] != VK_NULL_HANDLE) {
+            segment_buffers.emplace_back(buffers_by_binding[i]);
+            segment_offsets.emplace_back(0);
+            ++i;
+        }
+
+        vkCmdBindVertexBuffers(_cmd_buf->get(), segment_first,
+            static_cast<uint32_t>(segment_buffers.size()),
+            segment_buffers.data(), segment_offsets.data());
+    }
 
     auto vk_idx_buf = std::static_pointer_cast<vulkan::VulkanBuffer>(primitive.idx_buf);
     vkCmdBindIndexBuffer(_cmd_buf->get(), vk_idx_buf->get(), 0, VK_INDEX_TYPE_UINT16);

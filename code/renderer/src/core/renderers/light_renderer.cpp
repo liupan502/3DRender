@@ -146,8 +146,13 @@ void LightRenderer::render_scene(sg::Scene* scene,
 
     auto render_mesh = [&](std::shared_ptr<Pipeline> pipeline, std::shared_ptr<sg::Mesh> mesh, uint16_t instance_count, std::shared_ptr<core::DescriptorSet> desc_set) {
         auto primitive = mesh->render_primitive();
-        if (!primitive.vtx_buf || !primitive.idx_buf) {
+        if (primitive.vtx_bufs.empty() || !primitive.idx_buf) {
             return;
+        }
+        for (const auto& vtx_buf : primitive.vtx_bufs) {
+            if (!vtx_buf.buffer) {
+                return;
+            }
         }
         if (desc_set) {
             primitive.desc_set = desc_set->get_rhi_desc_set();

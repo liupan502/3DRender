@@ -15,10 +15,39 @@ std::type_index Mesh::get_type() const {
 }
 
 rhi::RenderPrimitive Mesh::render_primitive() const {
-    if (_vtx_buffers.empty() || !_vtx_buffers[0] || !_index_buffer) {
-        return {nullptr, nullptr};
+    rhi::RenderPrimitive primitive;
+    if (_vtx_buffers.empty() || !_index_buffer) {
+        return primitive;
     }
-    return {_vtx_buffers[0], _index_buffer};
+
+    for (uint32_t i = 0; i < _vtx_buffers.size(); i++) {
+        if (!_vtx_buffers[i]) {
+            continue;
+        }
+
+        if (i < _vtx_attrs.size() && !_vtx_attrs[i].empty()) {
+            for (const auto& attr : _vtx_attrs[i]) {
+                rhi::VertexBuffer vtx_buf;
+                vtx_buf.buffer = _vtx_buffers[i];
+                vtx_buf.attribute = attr.type;
+                vtx_buf.binding = i;
+                vtx_buf.location = attr.location;
+                vtx_buf.offset = attr.offset;
+                vtx_buf.stride = attr.stride;
+                vtx_buf.format = rhi::get_vertex_attribute_format(attr.type);
+                primitive.vtx_bufs.emplace_back(vtx_buf);
+            }
+        }
+        else {
+            rhi::VertexBuffer vtx_buf;
+            vtx_buf.buffer = _vtx_buffers[i];
+            vtx_buf.binding = i;
+            primitive.vtx_bufs.emplace_back(vtx_buf);
+        }
+    }
+
+    primitive.idx_buf = _index_buffer;
+    return primitive;
 }
 
 DynamicMesh::~DynamicMesh() {
@@ -143,29 +172,29 @@ DynamicMesh::Vertex::Vertex(Vertex &&vtx) {
     vtx._size = 0;
 }
 
-VertexAttribute::VertexAttribute(uint32_t stride, uint32_t offset, VertexAttributeType type, uint32_t buf_idx) {
+VertexAttribute::VertexAttribute(uint32_t stride, uint32_t offset, rhi::VertexAttribute type, uint32_t buf_idx) {
     this->stride = stride;
     this->offset = offset;
     this->type = type;
     this->buf_idx = buf_idx;
     switch(type) {
-        case VertexAttributeType::VERTEX_ATTRI_POS:
+        case rhi::VertexAttribute::Position:
             this->location = 0;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_UV:
+        case rhi::VertexAttribute::UV:
             this->location = 1;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_NORMAL:
+        case rhi::VertexAttribute::Normal:
             this->location = 2;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_WEIGHT:
+        case rhi::VertexAttribute::Weight:
             this->location = 3;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_JOINT_8:
-        case VertexAttributeType::VERTEX_ATTRI_JOINT_16:
+        case rhi::VertexAttribute::Joint8:
+        case rhi::VertexAttribute::Joint16:
             this->location = 4;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_COLOR:
+        case rhi::VertexAttribute::Color:
             this->location = 5;
             break;
         default:

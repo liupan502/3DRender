@@ -67,7 +67,15 @@ void QuadRenderer::render_scene(sg::Scene* scene,
             const PassResources& res) {
     
     rhi::RenderPrimitive primitive{};
-    primitive.vtx_buf = _quad_rhi_buf;
+    rhi::VertexBuffer vtx_buf;
+    vtx_buf.buffer = _quad_rhi_buf;
+    vtx_buf.attribute = rhi::VertexAttribute::Position;
+    vtx_buf.binding = 0;
+    vtx_buf.location = 0;
+    vtx_buf.offset = 0;
+    vtx_buf.stride = sizeof(float) * 2;
+    vtx_buf.format = rhi::ColorFormat::R32G32_SFLOAT;
+    primitive.vtx_bufs.emplace_back(vtx_buf);
     primitive.idx_buf = _quad_rhi_idx_buf;
     if (_desc_set) {
         primitive.desc_set = _desc_set->get_rhi_desc_set();

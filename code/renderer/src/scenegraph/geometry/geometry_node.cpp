@@ -33,12 +33,12 @@ std::shared_ptr<DynamicMesh> GeometryNode::get_dynamic_mesh() {
         mesh->set_tri_size(_tri_num);
         std::vector<std::vector<VertexAttribute>> vtx_attrs(1, std::vector<VertexAttribute>());
         if (_use_vertex_color) {
-            vtx_attrs[0].emplace_back(VertexAttribute(7 * sizeof(float), 0, VERTEX_ATTRI_POS));
-            vtx_attrs[0].emplace_back(VertexAttribute{ 7 * sizeof(float), sizeof(float) * 3, VERTEX_ATTRI_COLOR });
+            vtx_attrs[0].emplace_back(VertexAttribute(7 * sizeof(float), 0, rhi::VertexAttribute::Position));
+            vtx_attrs[0].emplace_back(VertexAttribute{ 7 * sizeof(float), sizeof(float) * 3, rhi::VertexAttribute::Color });
         }
         else {
-            vtx_attrs[0].emplace_back(VertexAttribute(5 * sizeof(float), 0, VERTEX_ATTRI_POS));
-            vtx_attrs[0].emplace_back(VertexAttribute{ 5 * sizeof(float), sizeof(float) * 3, VERTEX_ATTRI_UV });
+            vtx_attrs[0].emplace_back(VertexAttribute(5 * sizeof(float), 0, rhi::VertexAttribute::Position));
+            vtx_attrs[0].emplace_back(VertexAttribute{ 5 * sizeof(float), sizeof(float) * 3, rhi::VertexAttribute::UV });
         }
         
         mesh->set_vtx_attrs(vtx_attrs);
@@ -74,7 +74,7 @@ void GeometryNode::compute_uv(glm::vec2& uv, glm::vec2 uv_offset, glm::vec2 uv_r
 }
 
 void GeometryNode::add_rect(const glm::mat4& transform_mat, float width, float height, glm::vec2 uv_offset, glm::vec2 uv_range) {
-    // 此方法在 use vertex color 时无效
+    // 锟剿凤拷锟斤拷锟斤拷 use vertex color 时锟斤拷效
     if (_use_vertex_color) {
         return;
     }
@@ -127,7 +127,7 @@ void GeometryNode::add_rect(const glm::mat4& transform_mat, float width, float h
 
 void GeometryNode::add_rect(const glm::mat4& transform_mat, float width, float height, const glm::vec4& color) {
 
-    // 此方法在 !use vertex color 时无效
+    // 锟剿凤拷锟斤拷锟斤拷 !use vertex color 时锟斤拷效
     if (!_use_vertex_color) {
         return;
     }
@@ -172,7 +172,7 @@ void GeometryNode::add_line_path(const glm::mat4& transform_mat, const std::vect
                                  float width, glm::vec2 uv_offset, glm::vec2 uv_range,
                                  bool use_tex_len, float tex_len) {
 
-    // 此方法在 use vertex color 时无效
+    // 锟剿凤拷锟斤拷锟斤拷 use vertex color 时锟斤拷效
     if (_use_vertex_color) {
         return;
     }
@@ -314,7 +314,7 @@ void GeometryNode::add_line_path(const glm::mat4& transform_mat, const std::vect
 void GeometryNode::add_line_path(const glm::mat4& transform_mat,
     const std::vector<float> line_path_data, float width, const glm::vec4& color) {
 
-    // 此方法在 !use vertex color 时无效
+    // 锟剿凤拷锟斤拷锟斤拷 !use vertex color 时锟斤拷效
     if (!_use_vertex_color) {
         return;
     }
