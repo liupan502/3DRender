@@ -47,8 +47,8 @@ PolygonNode::PolygonNode(const std::string& name,std::vector<HdMapMessage::Targe
 
     std::shared_ptr<zr::sg::DynamicMesh> mesh = this->add_component<zr::sg::DynamicMesh>();
     std::vector<std::vector<zr::sg::VertexAttribute>> vtx_attrs(1, std::vector<zr::sg::VertexAttribute>());
-    vtx_attrs[0].emplace_back(zr::sg::VertexAttribute(5 * sizeof(float), 0, zr::sg::VERTEX_ATTRI_POS));
-    vtx_attrs[0].emplace_back(zr::sg::VertexAttribute{5 * sizeof(float), sizeof(float) * 3, zr::sg::VERTEX_ATTRI_UV});
+    vtx_attrs[0].emplace_back(zr::sg::VertexAttribute(5 * sizeof(float), 0, rhi::VertexAttribute::Position));
+    vtx_attrs[0].emplace_back(zr::sg::VertexAttribute{5 * sizeof(float), sizeof(float) * 3, rhi::VertexAttribute::UV});
     mesh->set_vtx_attrs(vtx_attrs);
     std::vector<zr::sg::DynamicMesh::Vertex>& vertices = mesh->get_vertices();
     float data_buf[5] = {0.0f};
