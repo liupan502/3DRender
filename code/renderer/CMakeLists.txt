@@ -15,7 +15,9 @@ add_library(z_renderer
         src/render_target.cpp
         #src/renderer.cpp
         src/multipass_renderer.cpp
-        
+
+        # engine
+        src/engine/view.cpp
 
         # scenegraph
         src/scenegraph/scene.cpp

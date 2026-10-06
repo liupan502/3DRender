@@ -72,7 +72,11 @@ bool MultiPassRenderer::init_internel(rhi::SampleCount sample_count) {
     return true;
 }
 
-void MultiPassRenderer::render_scene(std::shared_ptr<sg::Scene> scene) {
+void MultiPassRenderer::render_scene(std::shared_ptr<engine::View> view) {
+    if (!view || !view->get_scene()) {
+        return;
+    }
+    std::shared_ptr<sg::Scene> scene = view->get_scene();
     scene->update();
     scene->upload(_context->get_device());
     scene->update_light();

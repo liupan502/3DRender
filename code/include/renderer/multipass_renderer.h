@@ -6,6 +6,7 @@
 #include <render_context.h>
 #include <scenegraph/scene_graph.h>
 #include <core/renderers/renderer_interface.h>
+#include <engine/view.h>
 
 #ifdef PLATFORM_ANDROID
 #include <android/asset_manager.h>
@@ -34,7 +35,7 @@ namespace zr {
             #endif
             
             // Device* device();
-            virtual void render_scene(std::shared_ptr<sg::Scene> scene);
+            virtual void render_scene(std::shared_ptr<engine::View> view);
 
             void set_viewport(int offset_x, int offset_y, uint16_t width, uint16_t height);
 

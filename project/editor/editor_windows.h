@@ -337,6 +337,7 @@ namespace editor
         std::string _scene_config_file = _assert_base_dir + "scene.json";
         zr::MultiPassRenderer renderer;
         std::shared_ptr<sg::Scene> scene = nullptr;
+        std::shared_ptr<zr::engine::View> view = nullptr;
         std::shared_ptr<zr::sg::GeometryNode> _tail_flame_node = nullptr;
 
         std::shared_ptr<zr::sg::GeometryNode> _line_node=nullptr;

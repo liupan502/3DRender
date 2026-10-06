@@ -309,7 +309,7 @@ namespace editor
                     }
                 }
             }
-            renderer.render_scene(scene);
+            renderer.render_scene(view);
             // 更新GLFW窗口的绘图缓冲区
             glfwSwapBuffers(glfwWindow);
             qtWindow.repaint(); // 强制重绘Qt窗口
@@ -1291,6 +1291,9 @@ namespace editor
         // _line_node->set_is_visible(true);
         // _line_node->add_line_path(glm::mat4(1.0),{0.0,0.0,20.0,0},1.0,glm::vec2(0.0),glm::vec2(54.0/162.0-0.01,1.0),true,4);
         // scene->add_node(_line_node);
+
+        view = std::make_shared<zr::engine::View>();
+        view->set_scene(scene);
     }
 
 
