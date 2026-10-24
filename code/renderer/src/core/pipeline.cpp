@@ -331,10 +331,12 @@ void BasePipeline::create_pipeline_layout() {
 
 void BasePipeline::build_rhi_pipeline() {
     auto ability = _feature.get_material_ability();
+    const bool use_textured_shader = ability.enable_texture || ability.enable_color;
 
     // shader stages
     {
-        std::string vert_path = zr::utils::ShaderGenerator::get_shader_path("textured.vert", _feature);
+        const std::string vert_shader_name = use_textured_shader ? "textured.vert" : "untextured.vert";
+        std::string vert_path = zr::utils::ShaderGenerator::get_shader_path(vert_shader_name, _feature);
         auto spirv = zr::utils::FileHelper().load_content(vert_path.c_str());
         rhi::ShaderModuleCreateInfo ci{};
         ci.type = rhi::ShaderModuleType::SMT_VERTEX;
@@ -344,7 +346,8 @@ void BasePipeline::build_rhi_pipeline() {
         _ci.vertex_shader = rhi::rhi_instance->create_shader_module(ci);
     }
     {
-        std::string frag_path = zr::utils::ShaderGenerator::get_shader_path("textured.frag", _feature);
+        const std::string frag_shader_name = use_textured_shader ? "textured.frag" : "untextured.frag";
+        std::string frag_path = zr::utils::ShaderGenerator::get_shader_path(frag_shader_name, _feature);
         auto spirv = zr::utils::FileHelper().load_content(frag_path.c_str());
         rhi::ShaderModuleCreateInfo ci{};
         ci.type = rhi::ShaderModuleType::SMT_FRAGMENT;

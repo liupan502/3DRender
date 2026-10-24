@@ -53,6 +53,7 @@ namespace zr
             {
                 glm::vec4 emissive_color;
                 glm::vec4 jitter_info;
+                glm::vec4 base_color_factor;
             };
 
             struct MaterialAbility
@@ -109,6 +110,9 @@ namespace zr
 
             void set_color_enabled(bool enabled);
             bool get_color_enabled() const;
+
+            void set_base_color_factor(const glm::vec4& base_color_factor);
+            glm::vec4 get_base_color_factor() const;
 
             bool get_skin_enabled() const;
             void set_skin_enabled(bool enabled);

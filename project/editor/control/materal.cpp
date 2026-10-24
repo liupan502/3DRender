@@ -513,7 +513,13 @@ void Ui::Animation_Manager::binding_node()
         QList<QStandardItem *> rowItems;
 
         auto state = animation.second->get_state();
-        auto animation_i = new QStandardItem(animation.first.c_str());
+        QString animation_name = QString::fromStdString(animation.second->get_name());
+        if (animation_name.isEmpty())
+        {
+            animation_name = QString("animation_%1").arg(animation.first);
+        }
+        auto animation_i = new QStandardItem(animation_name);
+        animation_i->setData(static_cast<uint>(animation.first), Qt::UserRole);
 
         auto play = new QStandardItem("play");
         set_check(play, state == sg::Animation::AnimationState::ANIMATION_STATE_PLAYING);
@@ -533,7 +539,8 @@ void Ui::Animation_Manager::binding_node()
                          Qt::CheckState state = item->checkState();
                           // 获取当前行的其他列的值
                          QStandardItem *name_item = model->item(topLeft.row(), 0);
-                         auto animations = _node->get_animation(name_item->text().toStdString());
+                         uint32_t key = name_item->data(Qt::UserRole).toUInt();
+                         auto animations = _node->get_animation(key);
                          for (auto animation : animations)
                          {
                              if (item->text().compare("play") == 0)

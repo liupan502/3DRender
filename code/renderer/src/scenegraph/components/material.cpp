@@ -26,6 +26,11 @@ void Material::update_texture(TextureType type, std::shared_ptr<Texture> tex)
     {
         _texs[type] = tex;
     }
+
+    if (type == TEXTURE_TYPE_DIFFUSE)
+    {
+        _ability.enable_texture = tex ? 1 : 0;
+    }
 }
 
 void Material::upload_data()
@@ -93,6 +98,7 @@ Material::Material(Node *node) : Component(node)
 
     memset(&_frag_uniform_buf_obj, 0, sizeof(_frag_uniform_buf_obj));
     _frag_uniform_buf_obj.jitter_info.x = 1.0f;
+    _frag_uniform_buf_obj.base_color_factor = glm::vec4(1.0f);
 }
 
 void Material::set_light_enabled(bool enabled)
@@ -123,6 +129,16 @@ void Material::set_color_enabled(bool enabled)
 bool Material::get_color_enabled() const
 {
     return _ability.enable_color ? true : false;
+}
+
+void Material::set_base_color_factor(const glm::vec4& base_color_factor)
+{
+    _frag_uniform_buf_obj.base_color_factor = base_color_factor;
+}
+
+glm::vec4 Material::get_base_color_factor() const
+{
+    return _frag_uniform_buf_obj.base_color_factor;
 }
 
 void Material::set_pbr_params(PbrParams params)
@@ -220,6 +236,13 @@ Json::Value Material::tojson()
     color.append(emissive_color.z);
     color.append(emissive_color.w);
     mat["emissiveColor"] = color;
+    auto base_color_factor = get_base_color_factor();
+    Json::Value base_color(Json::arrayValue);
+    base_color.append(base_color_factor.x);
+    base_color.append(base_color_factor.y);
+    base_color.append(base_color_factor.z);
+    base_color.append(base_color_factor.w);
+    mat["baseColorFactor"] = base_color;
     return mat;
 }
 void Material::loadjson(Json::Value &json_mat)
@@ -257,6 +280,13 @@ void Material::loadjson(Json::Value &json_mat)
     {
         glm::vec4 color(json_emissive_color[0].asFloat(), json_emissive_color[1].asFloat(), json_emissive_color[2].asFloat(), json_emissive_color[3].asFloat());
         set_emissive_color(color);
+    }
+    auto json_base_color_factor = json_mat.get("baseColorFactor", Json::Value::null);
+    if (json_base_color_factor != Json::Value::null)
+    {
+        glm::vec4 color(json_base_color_factor[0].asFloat(), json_base_color_factor[1].asFloat(),
+                        json_base_color_factor[2].asFloat(), json_base_color_factor[3].asFloat());
+        set_base_color_factor(color);
     }
 }
 bool Material::load(const std::string &path)

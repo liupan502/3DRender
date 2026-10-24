@@ -75,9 +75,22 @@ namespace editor
 
                 QKeyEvent *keyEvent = static_cast<QKeyEvent *>(event);
                 Qt::Key key = static_cast<Qt::Key>(keyEvent->key());
-                auto add_to_animation_emissive_color_intensity = [](
-                                                                     std::shared_ptr<zr::sg::Node> node_t, const std::string &name, float start, float end, float time, bool is_play = true, std::function<void(const std::vector<float> &vals)> func = nullptr)
+                auto create_custom_animation = [&](
+                                                   std::shared_ptr<zr::sg::Node> node_t, const std::string &name, float start, float end, float time,
+                                                   std::function<void(const std::vector<float> &vals)> func) -> uint32_t
                 {
+                    auto animation_mgr = node_t->get_component<sg::AnimationManager>();
+                    if (animation_mgr)
+                    {
+                        for (const auto &item : animation_mgr->get_animations())
+                        {
+                            if (item.second && item.second->get_name() == name)
+                            {
+                                return item.first;
+                            }
+                        }
+                    }
+
                     std::shared_ptr<zr::sg::Animation> animation = std::make_shared<zr::sg::Animation>(name);
                     auto channel = std::make_shared<sg::AnimationChannel>();
                     channel->set_interpolation_type(sg::ANIMATION_INTERPOLATION_TYPE_LINEAR);
@@ -101,9 +114,26 @@ namespace editor
                                                     func(vals); 
                                                  } });
                     animation->add_channel(channel);
-                    node_t->add_component<sg::AnimationManager>()->add_animation(name, animation);
-                    if (is_play)
+                    if (!animation_mgr)
+                    {
+                        animation_mgr = node_t->add_component<sg::AnimationManager>();
+                    }
+                    return animation_mgr->add_animation(animation);
+                };
+
+                auto play_custom_animation = [&](std::shared_ptr<zr::sg::Node> node_t, uint32_t animation_key)
+                {
+                    auto animation_mgr = node_t->get_component<sg::AnimationManager>();
+                    if (!animation_mgr)
+                    {
+                        return;
+                    }
+                    auto animation = animation_mgr->get_animation(animation_key);
+                    if (animation)
+                    {
+                        animation->stop();
                         animation->play();
+                    }
                 };
                 auto node = EditorWindows::getInstance().get_select_node();
                 // 根据按下的键进行相应操作
@@ -131,55 +161,30 @@ namespace editor
                     if (node && node->get_name() == "ziche")
                     {
                         auto node_t = node->find_node("cheweihongdeng");
-                        std::string animation_name = "cheweihongdeng";
-                        if (node_t->get_animation(animation_name).size() > 0)
-                        {
-                            node_t->get_animation(animation_name)[0]->stop();
-                            node_t->get_animation(animation_name)[0]->play();
-                        }
-                        else
-                        {
-                            add_to_animation_emissive_color_intensity(node_t, animation_name, 0, 3, 1);
-                        }
+                        uint32_t animation_key = create_custom_animation(node_t, "cheweihongdeng", 0, 3, 1, nullptr);
+                        play_custom_animation(node_t, animation_key);
 
                         node_t = node->find_node("yuanguang_deng");
-                        animation_name = "yuanguang_deng";
-                        if (node_t->get_animation(animation_name).size() > 0)
-                        {
-                            node_t->get_animation(animation_name)[0]->stop();
-                            node_t->get_animation(animation_name)[0]->play();
-                        }
-                        else
-                        {
-                            auto node_j = node->find_node("jinguang_deng");
-                            auto animation_name_j = "jinguang_deng";
-                            add_to_animation_emissive_color_intensity(node_j, animation_name_j, 0, 20, 1, false);
-
-                            add_to_animation_emissive_color_intensity(node_t, animation_name, 0, 3, 1, true, [node_j, animation_name_j](const std::vector<float> &vals)
-                                                                      {
-
-                                                                          if (vals[0] > 1.5)
-                                                                          {
-                                                                              auto anim = node_j->get_animation(animation_name_j)[0];
-                                                                              if (anim->get_state() != sg::Animation::AnimationState::ANIMATION_STATE_PLAYING)
-                                                                              {
-                                                                                  anim->stop();
-                                                                                  anim->play();
-                                                                              }
-                                                                          } });
-                        }
+                        auto node_j = node->find_node("jinguang_deng");
+                        uint32_t animation_key_j = create_custom_animation(node_j, "jinguang_deng", 0, 20, 1, nullptr);
+                        animation_key = create_custom_animation(node_t, "yuanguang_deng", 0, 3, 1, [node_j, animation_key_j](const std::vector<float> &vals)
+                                                                {
+                                                                    if (vals[0] > 1.5)
+                                                                    {
+                                                                        auto animation_mgr = node_j->get_component<sg::AnimationManager>();
+                                                                        auto anim = animation_mgr ? animation_mgr->get_animation(animation_key_j) : nullptr;
+                                                                        if (anim && anim->get_state() != sg::Animation::AnimationState::ANIMATION_STATE_PLAYING)
+                                                                        {
+                                                                            anim->stop();
+                                                                            anim->play();
+                                                                        }
+                                                                    }
+                                                                });
+                        play_custom_animation(node_t, animation_key);
 
                         node_t = node->find_node("faguanglogo");
-                        animation_name = "faguanglogo";
-                        if (node_t->get_animation(animation_name).size() > 0)
-                        {
-                            node_t->get_animation(animation_name)[0]->stop();
-                            node_t->get_animation(animation_name)[0]->play();
-                        }
-                        else
-                        {
-                            add_to_animation_emissive_color_intensity(node_t, animation_name, 0, 2, 1);
-                        }
+                        animation_key = create_custom_animation(node_t, "faguanglogo", 0, 2, 1, nullptr);
+                        play_custom_animation(node_t, animation_key);
                     }
                 }
                 else if (key == Qt::Key_F) // 更换车灯
@@ -188,55 +193,31 @@ namespace editor
                     if (node && node->get_name() == "ziche")
                     {
                         auto node_t = node->find_node("cheweihongdeng");
-                        std::string animation_name = "cheweihongdeng2";
-                        if (node_t->get_animation(animation_name).size() > 0)
-                        {
-                            node_t->get_animation(animation_name)[0]->stop();
-                            node_t->get_animation(animation_name)[0]->play();
-                        }
-                        else
-                        {
-                            add_to_animation_emissive_color_intensity(node_t, animation_name, 3, 0, 1);
-                        }
+                        uint32_t animation_key = create_custom_animation(node_t, "cheweihongdeng2", 3, 0, 1, nullptr);
+                        play_custom_animation(node_t, animation_key);
 
                         node_t = node->find_node("jinguang_deng");
-                        animation_name = "jinguang_deng2";
-                        if (node_t->get_animation(animation_name).size() > 0)
-                        {
-                            node_t->get_animation(animation_name)[0]->stop();
-                            node_t->get_animation(animation_name)[0]->play();
-                        }
-                        else
-                        {
-                            auto node_y = node->find_node("yuanguang_deng");
-                            auto animation_name_y = "yuanguang_deng2";
-                            add_to_animation_emissive_color_intensity(node_y, animation_name_y, 3, 0, 1, false);
-
-                            add_to_animation_emissive_color_intensity(node_t, animation_name, 20, 0, 1, true, [node_y, animation_name_y](const std::vector<float> &vals)
-                                                                      {
-                                                                        qDebug()<<"yuanguang_deng2";
-                                                                          if (vals[0] <10)
-                                                                          {
-                                                                              auto anim = node_y->get_animation(animation_name_y)[0];
-                                                                              if (anim->get_state() != sg::Animation::AnimationState::ANIMATION_STATE_PLAYING)
-                                                                              {
-                                                                                  anim->stop();
-                                                                                  anim->play();
-                                                                              }
-                                                                          } });
-                        }
+                        auto node_y = node->find_node("yuanguang_deng");
+                        uint32_t animation_key_y = create_custom_animation(node_y, "yuanguang_deng2", 3, 0, 1, nullptr);
+                        animation_key = create_custom_animation(node_t, "jinguang_deng2", 20, 0, 1, [node_y, animation_key_y](const std::vector<float> &vals)
+                                                                {
+                                                                    qDebug()<<"yuanguang_deng2";
+                                                                    if (vals[0] < 10)
+                                                                    {
+                                                                        auto animation_mgr = node_y->get_component<sg::AnimationManager>();
+                                                                        auto anim = animation_mgr ? animation_mgr->get_animation(animation_key_y) : nullptr;
+                                                                        if (anim && anim->get_state() != sg::Animation::AnimationState::ANIMATION_STATE_PLAYING)
+                                                                        {
+                                                                            anim->stop();
+                                                                            anim->play();
+                                                                        }
+                                                                    }
+                                                                });
+                        play_custom_animation(node_t, animation_key);
 
                         node_t = node->find_node("faguanglogo");
-                        animation_name = "faguanglogo2";
-                        if (node_t->get_animation(animation_name).size() > 0)
-                        {
-                            node_t->get_animation(animation_name)[0]->stop();
-                            node_t->get_animation(animation_name)[0]->play();
-                        }
-                        else
-                        {
-                            add_to_animation_emissive_color_intensity(node_t, animation_name, 2, 0, 1);
-                        }
+                        animation_key = create_custom_animation(node_t, "faguanglogo2", 2, 0, 1, nullptr);
+                        play_custom_animation(node_t, animation_key);
                     }
                 }
             }

@@ -314,7 +314,11 @@ bool GltfNode::try_parse_skins() {
         for (uint32_t j = 0; j < _skin_nodes_arr[i].size(); j++) {
             std::shared_ptr<sg::Skin> sg_skin = _skin_nodes_arr[i][j]->add_component<sg::Skin>();
             parse_skin(skin, sg_skin);
-            _skin_nodes_arr[i][j]->get_component<Material>()->set_skin_enabled(true);
+            auto mat = _skin_nodes_arr[i][j]->get_component<Material>();
+            if (!mat) {
+                mat = _skin_nodes_arr[i][j]->add_component<Material>();
+            }
+            mat->set_skin_enabled(true);
         }
     }
 
@@ -332,6 +336,10 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
 
     std::shared_ptr<Material> sg_material = sg_node->add_component<Material>();
     sg_material->set_light_enabled(!gltf_material->unlit);
+
+    const cgltf_float* base_color_factor = gltf_material->pbr_metallic_roughness.base_color_factor;
+    sg_material->set_base_color_factor(glm::vec4(base_color_factor[0], base_color_factor[1],
+                                                 base_color_factor[2], base_color_factor[3]));
 
     cgltf_texture* gltf_tex = gltf_material->pbr_metallic_roughness.base_color_texture.texture;
     if (!gltf_tex) {
@@ -433,9 +441,12 @@ void GltfNode::try_parse_animations(const cgltf_node* node, std::shared_ptr<sg::
         if (channels[i].size() == 0) {
             continue;
         }
-        const std::string& animation_name = _gltf_data->animations[i].name;
+        std::string animation_name = "";
+        if (_gltf_data->animations[i].name != nullptr) {
+            animation_name = _gltf_data->animations[i].name;
+        }
         auto animation = std::make_shared<Animation>(animation_name);
-        animation_mgr->add_animation(animation_name, animation);
+        animation_mgr->add_animation(i, animation);
         for (uint32_t j = 0; j < channels[i].size(); j++) {
             const cgltf_animation_channel  channel = channels[i][j];
             std::shared_ptr<AnimationChannel> sg_channel = std::make_shared<AnimationChannel>();

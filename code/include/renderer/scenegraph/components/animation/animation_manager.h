@@ -3,6 +3,7 @@
 //
 
 #pragma once
+#include <cstdint>
 #include <map>
 #include <memory>
 #include "../../component.h"
@@ -28,6 +29,7 @@ namespace zr {
             inline void set_is_looped(bool is_looped) { _is_looped = is_looped;};
             inline bool get_is_looped() const { return _is_looped; };
             inline AnimationState get_state() const { return _state;};
+            inline const std::string& get_name() const { return _name; };
             void update(Node* node);
             void play(uint32_t start_frame = 0);
             void pause();
@@ -50,16 +52,17 @@ namespace zr {
         public:
             AnimationManager(Node* node, const std::string& name = "") : Component(node, name) {};
             AnimationManager(std::shared_ptr<AnimationManager> src, Node* node);
-            // std::shared_ptr<Animation> add_animation(const std::string& name);
-            void add_animation(const std::string& name, std::shared_ptr<Animation> animation);
-            std::shared_ptr<Animation> get_animation(const std::string& name);
+            void add_animation(uint32_t key, std::shared_ptr<Animation> animation);
+            uint32_t add_animation(std::shared_ptr<Animation> animation);
+            std::shared_ptr<Animation> get_animation(uint32_t key);
             virtual std::type_index get_type() const override { return std::type_index(typeid(AnimationManager)); };
 
             virtual void update() override;
 
-            inline std::map<std::string, std::shared_ptr<Animation>> get_animations() const { return _animation_map; };
+            inline const std::map<uint32_t, std::shared_ptr<Animation>>& get_animations() const { return _animation_map; };
         private:
-            std::map<std::string, std::shared_ptr<Animation>> _animation_map;
+            std::map<uint32_t, std::shared_ptr<Animation>> _animation_map;
+            uint32_t _next_key{0};
         };
     };
 }

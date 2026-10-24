@@ -299,19 +299,42 @@ std::shared_ptr<Node> Node::find_node(const std::string &node_name) const {
     return nullptr;
 }
 
-std::vector<std::shared_ptr<Animation>> Node::get_animation(const std::string& animation_name) {
+std::vector<std::shared_ptr<Animation>> Node::get_animation(uint32_t key) {
     std::vector<std::shared_ptr<Animation>> ret;
     auto animation_mgr = get_component<AnimationManager>();
     if (animation_mgr) {
-        auto animation = animation_mgr->get_animation(animation_name);
+        auto animation = animation_mgr->get_animation(key);
         if (animation) {
             ret.emplace_back(animation);
         }
     }
 
     for (auto child : _children) {
-        auto sub_ret = child->get_animation(animation_name);
+        auto sub_ret = child->get_animation(key);
         ret.insert(ret.end(), sub_ret.begin(), sub_ret.end());
+    }
+
+    return ret;
+}
+
+std::vector<uint32_t> Node::get_animation_keys() {
+    std::vector<uint32_t> ret;
+    auto animation_mgr = get_component<AnimationManager>();
+    if (animation_mgr) {
+        for (auto pair : animation_mgr->get_animations()) {
+            if (std::find(ret.begin(), ret.end(), pair.first) == ret.end()) {
+                ret.emplace_back(pair.first);
+            }
+        }
+    }
+
+    for (auto child : _children) {
+        auto sub_ret = child->get_animation_keys();
+        for (auto key : sub_ret) {
+            if (std::find(ret.begin(), ret.end(), key) == ret.end()) {
+                ret.emplace_back(key);
+            }
+        }
     }
 
     return ret;
