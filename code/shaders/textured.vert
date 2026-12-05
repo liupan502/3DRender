@@ -32,7 +32,7 @@ layout (location = 2) in vec3 a_normal;
 
 #if defined(SKINNING)
 layout (location = 3) in vec4 a_blend_weight;
-layout (location = 4) in ivec4 a_blend_indices;
+layout (location = 4) in uvec4 a_blend_indices;
 #endif
 
 #ifdef VERTEX_COLOR

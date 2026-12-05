@@ -99,7 +99,8 @@ namespace zr{
             inline void set_pre_world_mat(const glm::mat4& pre_world_mat) { _pre_world_mat = pre_world_mat; };
             void update_pre_world_mat();
             
-            std::vector<std::shared_ptr<Animation>> get_animation(const std::string& animation_name);
+            std::vector<std::shared_ptr<Animation>> get_animation(uint32_t key);
+            std::vector<uint32_t> get_animation_keys();
 
             virtual void update();
 

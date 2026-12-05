@@ -23,7 +23,7 @@ namespace zr{
         void update_texture(core::AvmMode mode, const unsigned char* data,
                     uint32_t data_len, uint8_t com);
 
-        virtual void render_scene(std::shared_ptr<sg::Scene> scene) override;
+        virtual void render_scene(std::shared_ptr<engine::View> view) override;
 
         inline void set_surround_camera_intri_arr(const std::vector<core::SurroundCameraIntrinsics> arr) {
             _video_renderer->set_surround_camera_intri_arr(arr);

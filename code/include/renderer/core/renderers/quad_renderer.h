@@ -9,31 +9,31 @@ namespace zr {
         class Buffer;
         class QuadRenderer : public RendererInterface {
         public:
-            virtual void prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass,
-                                std::shared_ptr<Device> device) override;
-            virtual void render_scene(sg::Scene* scene, std::shared_ptr<CommandBuffer> cmd_buf) override;
+virtual void prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass, const PassResources& res) override;
+            virtual void render_scene(sg::Scene* scene, const PassResources& res) override;
             virtual CreatePipelineFunc get_pipeline_creator() override;
 
             
         protected:
-            virtual void prepare_desc(FgRenderPass* renderpass, std::shared_ptr<Device> device);
+            virtual void prepare_desc(FgRenderPass* renderpass, const PassResources& res);
 
             void reset_viewport(FgRenderPass* renderpass);
         protected:
-            std::shared_ptr<Buffer> _quad_mesh_buf = nullptr;
+            rhi::BufferRef _quad_rhi_buf;
+            rhi::BufferRef _quad_rhi_idx_buf;
             std::shared_ptr<DescriptorSet> _desc_set = nullptr;
             std::shared_ptr<Pipeline> _pipeline = nullptr;
             std::shared_ptr<sg::Texture> _tex = nullptr;
+            rhi::SampleStateRef _sampler = nullptr;
             
         };
 
         class QuadPipeline : public Pipeline {
             public:
-            QuadPipeline(std::shared_ptr<Device> device,
-                        std::shared_ptr<FgRenderPass> render_pass, uint32_t subpass_idx, 
+            QuadPipeline(std::shared_ptr<FgRenderPass> render_pass, uint32_t subpass_idx, 
                         PipelineFeature feature, 
                         const std::map<std::string, std::string>& shader_path_map, 
-                        const std::vector<DescriptorBindingInfo>& binding_infos);
+                        const std::vector<rhi::DescriptorBindingInfo>& binding_infos);
             virtual void create_color_blend_state() override;
 
             virtual void create_vtx_input_state() override;

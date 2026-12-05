@@ -5,10 +5,49 @@
 #include <scenegraph/components/mesh.h>
 #include <core/core.h>
 #include <utils/log.h>
+
+#include <rhi/rhi.h>
+#include <rhi/rhi_resource.h>
 using namespace zr::sg;
 
 std::type_index Mesh::get_type() const {
     return std::type_index(typeid(Mesh));
+}
+
+rhi::RenderPrimitive Mesh::render_primitive() const {
+    rhi::RenderPrimitive primitive;
+    if (_vtx_buffers.empty() || !_index_buffer) {
+        return primitive;
+    }
+
+    for (uint32_t i = 0; i < _vtx_buffers.size(); i++) {
+        if (!_vtx_buffers[i]) {
+            continue;
+        }
+
+        if (i < _vtx_attrs.size() && !_vtx_attrs[i].empty()) {
+            for (const auto& attr : _vtx_attrs[i]) {
+                rhi::VertexBuffer vtx_buf;
+                vtx_buf.buffer = _vtx_buffers[i];
+                vtx_buf.attribute = attr.type;
+                vtx_buf.binding = i;
+                vtx_buf.location = attr.location;
+                vtx_buf.offset = attr.offset;
+                vtx_buf.stride = attr.stride;
+                vtx_buf.format = rhi::get_vertex_attribute_format(attr.type);
+                primitive.vtx_bufs.emplace_back(vtx_buf);
+            }
+        }
+        else {
+            rhi::VertexBuffer vtx_buf;
+            vtx_buf.buffer = _vtx_buffers[i];
+            vtx_buf.binding = i;
+            primitive.vtx_bufs.emplace_back(vtx_buf);
+        }
+    }
+
+    primitive.idx_buf = _index_buffer;
+    return primitive;
 }
 
 DynamicMesh::~DynamicMesh() {
@@ -49,76 +88,68 @@ bool DynamicMesh::need_upload() {
     return false;
 }
 
-void DynamicMesh::recreate_bufs(std::shared_ptr<core::Device> device) {
-    VkDeviceSize idx_device_size = sizeof(Triangle) * _tri_size;
-    _index_buffer = std::make_shared<core::Buffer>(device, idx_device_size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+void DynamicMesh::recreate_bufs() {
+    {
+        rhi::BufferCreateInfo ci;
+        ci.size = sizeof(Triangle) * _tri_size;
+        ci.stride = 0;
+        ci.usage = static_cast<uint32_t>(rhi::BufferUsageFlagBit::IndexBuffer);
+        _index_buffer = rhi::rhi_instance->create_buffer(ci);
+    }
 
-    uint32_t vertex_size = _vertices[0].get_size();
-    VkDeviceSize vtx_device_size = vertex_size * _tri_size * 3;
-    _vtx_buffers.clear();
-    std::shared_ptr<core::Buffer> vtx_buffer = std::make_shared<core::Buffer>(device, vtx_device_size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-    _vtx_buffers.emplace_back(vtx_buffer);
-
+    {
+        rhi::BufferCreateInfo ci;
+        ci.size = _vertices[0].get_size() * _tri_size * 3;
+        ci.stride = 0;
+        ci.usage = static_cast<uint32_t>(rhi::BufferUsageFlagBit::VertexBuffer);
+        auto vtx_buf = rhi::rhi_instance->create_buffer(ci);
+        _vtx_buffers.clear();
+        _vtx_buffers.emplace_back(vtx_buf);
+    }
+    
     if (_buf) {
         delete [] _buf;
     }
     _buf = new uint8_t [_vertices[0].get_size() * _tri_size * 3];
 }
 
-void DynamicMesh::update_data(std::shared_ptr<core::Device> device) {
-    VkDeviceSize idx_device_size = sizeof(Triangle) * _triangles.size();
-    if(!_index_buffer) {
-        LOGD("_index_buffer NULL");
-    }
-    _index_buffer->update((const uint8_t*)(_triangles.data()), idx_device_size);
+void DynamicMesh::update_data() {
 
-    uint32_t vertex_size = _vertices[0].get_size();
-    VkDeviceSize vtx_device_size = vertex_size * _vertices.size();
-    for (int i = 0; i < _vertices.size(); i++) {
-        memcpy(_buf + i * vertex_size, _vertices[i].get_data(), vertex_size);
+    {
+        if(!_index_buffer) {
+        LOGD("_index_buffer NULL");
+        }
+        uint32_t idx_device_size = sizeof(Triangle) * _triangles.size();
+        rhi::rhi_instance->update_buffer(_index_buffer, 
+            (uint8_t*)(_triangles.data()), idx_device_size, 0);
     }
-    _vtx_buffers[0]->update((const uint8_t*)(_buf), vtx_device_size);
+
+    {
+        uint32_t vertex_size = _vertices[0].get_size();
+        uint32_t vtx_device_size = vertex_size * _vertices.size();
+        for (int i = 0; i < _vertices.size(); i++) {
+            memcpy(_buf + i * vertex_size, _vertices[i].get_data(), vertex_size);
+        }
+        rhi::rhi_instance->update_buffer(_vtx_buffers[0], 
+            (uint8_t*)(_buf), vtx_device_size, 0);    
+    }
+    
 }
 
-void DynamicMesh::upload_data(std::shared_ptr<core::Device> device) {
+void DynamicMesh::upload_data() {
     if (!_is_dirty) {
         return;
     }
 
     if (need_upload()) {
-        recreate_bufs(device);
+        recreate_bufs();
     }
     
-    update_data(device);
+    update_data();
     _indice_count = _triangles.size() * 3;
     _is_dirty = false;
     _has_uploaded = true;
 }
-
-/*void DynamicMesh::upload_data(std::shared_ptr<core::Device> device) {
-    if (_has_uploaded) {
-        return;
-    }
-    _vtx_buffers.clear();
-    // upload indices data
-    _indice_count = _triangles.size() * 3;
-    VkDeviceSize device_size = sizeof(Triangle) * _triangles.size();
-    _index_buffer = std::make_shared<core::Buffer>(device, device_size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-    _index_buffer->update((const uint8_t*)(_triangles.data()), device_size);
-
-    // upload vertex data
-    uint32_t vertex_size = _vertices[0].get_size();
-    VkDeviceSize vtx_device_size = vertex_size * _vertices.size();
-    std::shared_ptr<core::Buffer> vtx_buffer = std::make_shared<core::Buffer>(device, vtx_device_size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-    uint8_t* buf = new uint8_t [_vertices[0].get_size() * _vertices.size()];
-    for (int i = 0; i < _vertices.size(); i++) {
-        memcpy(buf + i * vertex_size, _vertices[i].get_data(), vertex_size);
-    }
-    vtx_buffer->update((const uint8_t*)(buf), vtx_device_size);
-    _vtx_buffers.emplace_back(vtx_buffer);
-    delete [] buf;
-    _has_uploaded = true;
-}*/
 
 void DynamicMesh::Vertex::set_data(const float *data, uint32_t data_len) {
     if (buf) {
@@ -141,29 +172,29 @@ DynamicMesh::Vertex::Vertex(Vertex &&vtx) {
     vtx._size = 0;
 }
 
-VertexAttribute::VertexAttribute(uint32_t stride, uint32_t offset, VertexAttributeType type, uint32_t buf_idx) {
+VertexAttribute::VertexAttribute(uint32_t stride, uint32_t offset, rhi::VertexAttribute type, uint32_t buf_idx) {
     this->stride = stride;
     this->offset = offset;
     this->type = type;
     this->buf_idx = buf_idx;
     switch(type) {
-        case VertexAttributeType::VERTEX_ATTRI_POS:
+        case rhi::VertexAttribute::Position:
             this->location = 0;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_UV:
+        case rhi::VertexAttribute::UV:
             this->location = 1;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_NORMAL:
+        case rhi::VertexAttribute::Normal:
             this->location = 2;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_WEIGHT:
+        case rhi::VertexAttribute::Weight:
             this->location = 3;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_JOINT_8:
-        case VertexAttributeType::VERTEX_ATTRI_JOINT_16:
+        case rhi::VertexAttribute::Joint8:
+        case rhi::VertexAttribute::Joint16:
             this->location = 4;
             break;
-        case VertexAttributeType::VERTEX_ATTRI_COLOR:
+        case rhi::VertexAttribute::Color:
             this->location = 5;
             break;
         default:
@@ -189,7 +220,7 @@ bool VertexAttribute::operator<(const VertexAttribute &other) const {
     if (this->offset < other.offset) {
         return true;
     }
-    else if (this->offset < other.offset) {
+    else if (this->offset > other.offset) {
         return false;
     }
 
@@ -203,7 +234,7 @@ bool VertexAttribute::operator<(const VertexAttribute &other) const {
     return false;
 }
 
-void StaticMesh::upload_data(std::shared_ptr<core::Device> device) {
+void StaticMesh::upload_data() {
     if (_has_uploaded) {
         return;
     }
@@ -214,18 +245,27 @@ void StaticMesh::upload_data(std::shared_ptr<core::Device> device) {
 
     // upload indices data
     {
-        VkDeviceSize device_size = _indice_mesh_buffer.len;
-        _index_buffer = std::make_shared<core::Buffer>(device, device_size,
-                                                       VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-        _index_buffer->update((const uint8_t *) (_indice_mesh_buffer.ptr), device_size);
+        rhi::BufferCreateInfo ci;
+        ci.size = _indice_mesh_buffer.len;
+        ci.stride = 0;
+        ci.usage = static_cast<uint32_t>(rhi::BufferUsageFlagBit::IndexBuffer);
+
+        _index_buffer = rhi::rhi_instance->create_buffer(ci);
+        rhi::rhi_instance->update_buffer(_index_buffer, 
+            (uint8_t *) (_indice_mesh_buffer.ptr), _indice_mesh_buffer.len, 0);
     }
 
     for (uint32_t i = 0; i < _vtx_mesh_buffers.size(); i++) {
-        VkDeviceSize device_size = _vtx_mesh_buffers[i].len;
-        std::shared_ptr<core::Buffer> vtx_buf = std::make_shared<core::Buffer>(device, device_size,
-                                                                               VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-        uint8_t  a = sizeof(char);
-        vtx_buf->update((const uint8_t *) (_vtx_mesh_buffers[i].ptr), device_size);
+
+        rhi::BufferCreateInfo ci;
+        ci.size = _vtx_mesh_buffers[i].len;
+        ci.stride = 0;
+        ci.usage = static_cast<uint32_t>(rhi::BufferUsageFlagBit::VertexBuffer);
+
+        auto vtx_buf = rhi::rhi_instance->create_buffer(ci);
+        rhi::rhi_instance->update_buffer(vtx_buf, (uint8_t *) (_vtx_mesh_buffers[i].ptr), 
+            _vtx_mesh_buffers[i].len, 0);
+
         _vtx_buffers.emplace_back(vtx_buf);
     }
     _has_uploaded = true;

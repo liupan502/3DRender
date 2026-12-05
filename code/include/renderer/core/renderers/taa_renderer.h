@@ -39,17 +39,17 @@ namespace zr{
                 inline void set_filter_width(float filter_width) { _filter_width = filter_width ;};
                 inline float get_filter_width() const { return _filter_width; };
 
-                virtual void render_scene(sg::Scene* scene, std::shared_ptr<CommandBuffer> cmd_buf) override;
+                virtual void render_scene(sg::Scene* scene, const PassResources& res) override;
 
             protected:
-            virtual void prepare_desc(FgRenderPass* render_pass, std::shared_ptr<Device> device) override;    
+            virtual void prepare_desc(FgRenderPass* render_pass, const PassResources& res) override;    
             void update_weights();
             void update_reproject_mat(sg::Scene* scene);
             private:
                 static const glm::vec2 sHaltonSamples[16];
                 TaaInfo _taa_info;
                 std::shared_ptr<UniformBuffer> _taa_info_uniform_buf;
-                std::shared_ptr<ImageView> _history_img_view;
+                rhi::TextureRef _history_img_view;
                 glm::vec2 _frame_size;
                 glm::vec2 _jitter;
                 std::vector<glm::vec2> _sample_offsets;

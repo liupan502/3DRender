@@ -48,7 +48,7 @@ void PerspectiveCamera::perspective(float fov, float aspect_ratio, float near, f
     _far = far;
 }
 
-void Camera::upload_data(std::shared_ptr<core::Device> device) {
+void Camera::upload_data() {
     if (_has_uploaded) {
         return;
     }

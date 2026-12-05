@@ -6,6 +6,9 @@
 #include <memory>
 #include <scenegraph/component.h>
 #include <vector>
+
+#include <rhi/rhi_resource.h>
+#include <rhi/rhi.h>
 #include <vulkan/vulkan.h>
 
 namespace zr{
@@ -43,7 +46,7 @@ namespace zr{
                 int height;
                 int depth;
                 int com;
-                VkFormat fmt;
+                rhi::ColorFormat fmt;
                 unsigned char* ptr;
                 uint32_t data_len;
                 uint32_t layer_idx;
@@ -53,39 +56,44 @@ namespace zr{
             };
 
             struct TextureContent{
-                std::shared_ptr<core::ImageView> image_view;
-                std::shared_ptr<core::Image> image;
-                std::shared_ptr<core::Sampler> sampler;
+                // std::shared_ptr<core::ImageView> image_view;
+                // std::shared_ptr<core::Image> image;
+                // std::shared_ptr<core::Sampler> sampler;
+
+                rhi::TextureRef rhi_texture;
+                rhi::SampleStateRef rhi_sampler;
+
                 std::vector<ImageDataInfo> img_data_infos;
                 uint32_t mipmap_level_count;
                 uint32_t layer_count;
                 bool has_upload;
-                TextureSamplerType st;
-                VkFormat fmt;
+                // TextureSamplerType st;
+                // VkFormat fmt;
+                rhi::ColorFormat fmt;
+                rhi::TextureType st;
             };
         public:
             
-            virtual void upload_data(std::shared_ptr<core::Device> device);
+            virtual void upload_data();
 
             
-            virtual std::shared_ptr<core::ImageView> get_image_view();
-            virtual std::shared_ptr<core::Sampler> get_sampler();
+            virtual rhi::TextureRef get_rhi_texture();
+            virtual rhi::SampleStateRef get_rhi_sampler(); 
             virtual ~Texture();
 
         protected:
-            void add_content(const std::string& path, uint16_t width, uint16_t height, uint16_t depth, VkFormat fmt,
-                TextureSamplerType st, uint8_t mipmap_level_count = 1);
-            void add_content(const std::string& path, TextureSamplerType st, uint8_t mipmap_level_count = 1, VkFormat fmt = VK_FORMAT_R8G8B8A8_SRGB);
-            void add_content(const std::vector<std::string>& mipmap_img_paths, TextureSamplerType st, VkFormat fmt = VK_FORMAT_R8G8B8A8_SRGB);
-            void add_hdr_content(const std::string& path, VkFormat pixexl_fmt, VkFormat tex_fmt, uint8_t mipmap_level_count = 1);
-            void upload_data_for_single_src(std::shared_ptr<core::Device> device);
-            void upload_data_for_multi_src(std::shared_ptr<core::Device> device);
-
-            void update_2d_data(std::shared_ptr<core::Device> device, const TextureContent& tc, 
-                                std::shared_ptr<core::Image> img, uint8_t img_data_idx,
+            void add_content(const std::string& path, uint16_t width, uint16_t height, uint16_t depth, rhi::ColorFormat fmt,
+                rhi::TextureType st, uint8_t mipmap_level_count = 1);
+            void add_content(const std::string& path, rhi::TextureType st, uint8_t mipmap_level_count = 1, rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
+            void add_content(const std::vector<std::string>& mipmap_img_paths, rhi::TextureType st, rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
+            void add_hdr_content(const std::string& path, rhi::ColorFormat pixexl_fmt, rhi::ColorFormat tex_fmt, uint8_t mipmap_level_count = 1);
+            void upload_data_internal();
+            
+            void update_2d_data(const TextureContent& tc, 
+                                rhi::TextureRef rhi_texture, uint8_t img_data_idx,
                                 bool auto_blit);
-            void update_cube_data(std::shared_ptr<core::Device> device, const TextureContent& tc, 
-                                  std::shared_ptr<core::Image> img, uint8_t img_data_idx,
+            void update_cube_data(const TextureContent& tc, 
+                                  rhi::TextureRef rhi_texture, uint8_t img_data_idx,
                                   bool auto_blit);
             void get_cube_face_offset(uint16_t size, uint8_t face, uint16_t& row, uint16_t& col) const;
         protected:
@@ -96,20 +104,20 @@ namespace zr{
         class SingleLayerTexture : public Texture {
         public:
             // for 3d texture
-            SingleLayerTexture(const std::string& img_path, uint16_t width, uint16_t height, uint16_t depth, VkFormat fmt,
-                    TextureSamplerType st = TEXTURE_SAMPLER_2D, uint8_t mipmap_level_count = 1);
+            SingleLayerTexture(const std::string& img_path, uint16_t width, uint16_t height, uint16_t depth, rhi::ColorFormat fmt,
+                rhi::TextureType st = rhi::TextureType::Texture2D, uint8_t mipmap_level_count = 1);
 
             // for common texture
             SingleLayerTexture(const std::string& img_path,
-                               TextureSamplerType st = TEXTURE_SAMPLER_2D, 
+                rhi::TextureType st = rhi::TextureType::Texture2D,
                                 uint8_t mipmap_level_count = 1);
             // for multi source mipmap texture
             SingleLayerTexture(const std::vector<std::string>& mipmap_img_paths, 
-                        TextureSamplerType st = TEXTURE_SAMPLER_2D);
+                rhi::TextureType st = rhi::TextureType::Texture2D);
 
-            SingleLayerTexture(VkExtent3D extent, VkFormat fmt, TextureSamplerType st, 
+            SingleLayerTexture(int width, int height, int depth, rhi::ColorFormat fmt, rhi::TextureType st,
                     uint32_t layer_count, uint32_t mipmap_level_count, 
-                    std::shared_ptr<core::Sampler> sp, bool reused);
+                    rhi::SampleStateRef sp, bool reused);
 
             void update_content(const unsigned char* data, uint32_t data_len, 
                             uint32_t layer, uint32_t mipmap_level, uint8_t com);        

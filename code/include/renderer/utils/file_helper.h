@@ -17,6 +17,9 @@ namespace zr{
 #endif
             static void set_assert_base_dir(const std::string& dir);
             static std::string assert_base_dir;
+            static bool is_directory(const std::string& path);
+            static bool create_directory(const std::string& path);
+            static std::vector<std::string> list_files(const std::string& dir);
         public:
             std::string load_content(const char* path);
 

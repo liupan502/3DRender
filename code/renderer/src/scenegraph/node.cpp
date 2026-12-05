@@ -170,7 +170,7 @@ bool Node::upload_data(std::shared_ptr<core::Device> device) {
 
 
     /*if (is_renderable() && !_ubo_buf) {
-        _ubo_buf = std::make_shared<core::UniformBuffer>(0, device,
+        _ubo_buf = std::make_shared<core::UniformBuffer>(0,
                                                   sizeof(core::UniformBufferObject));
     }*/
     if(!is_visible()){
@@ -178,7 +178,7 @@ bool Node::upload_data(std::shared_ptr<core::Device> device) {
     }
     for (auto pair : _components) {
         if (pair.second) {
-            pair.second->upload_data(device);
+            pair.second->upload_data();
         }
     }
     for (auto child_node : _children) {
@@ -229,12 +229,10 @@ std::shared_ptr<zr::core::DescriptorSet> Node::get_desc_set(std::shared_ptr<zr::
     }
 
     if (_desc_sets.find(pipeline.get()) == _desc_sets.end()) {
-        auto desc_pool = pipeline->get_desc_pool();
-        std::vector<std::shared_ptr<core::DescriptorSet>> desc_sets = desc_pool->get_available_desc_sets(1);
-        assert(desc_sets.size() != 0);
-        _desc_sets.insert({pipeline.get(), desc_sets[0]});
+        auto desc_set = pipeline->get_available_desc_set();
+        _desc_sets.insert({pipeline.get(), desc_set});
     }
-    
+
     return _desc_sets[pipeline.get()];
 }
 
@@ -301,19 +299,42 @@ std::shared_ptr<Node> Node::find_node(const std::string &node_name) const {
     return nullptr;
 }
 
-std::vector<std::shared_ptr<Animation>> Node::get_animation(const std::string& animation_name) {
+std::vector<std::shared_ptr<Animation>> Node::get_animation(uint32_t key) {
     std::vector<std::shared_ptr<Animation>> ret;
     auto animation_mgr = get_component<AnimationManager>();
     if (animation_mgr) {
-        auto animation = animation_mgr->get_animation(animation_name);
+        auto animation = animation_mgr->get_animation(key);
         if (animation) {
             ret.emplace_back(animation);
         }
     }
 
     for (auto child : _children) {
-        auto sub_ret = child->get_animation(animation_name);
+        auto sub_ret = child->get_animation(key);
         ret.insert(ret.end(), sub_ret.begin(), sub_ret.end());
+    }
+
+    return ret;
+}
+
+std::vector<uint32_t> Node::get_animation_keys() {
+    std::vector<uint32_t> ret;
+    auto animation_mgr = get_component<AnimationManager>();
+    if (animation_mgr) {
+        for (auto pair : animation_mgr->get_animations()) {
+            if (std::find(ret.begin(), ret.end(), pair.first) == ret.end()) {
+                ret.emplace_back(pair.first);
+            }
+        }
+    }
+
+    for (auto child : _children) {
+        auto sub_ret = child->get_animation_keys();
+        for (auto key : sub_ret) {
+            if (std::find(ret.begin(), ret.end(), key) == ret.end()) {
+                ret.emplace_back(key);
+            }
+        }
     }
 
     return ret;

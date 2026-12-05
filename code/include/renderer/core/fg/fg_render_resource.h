@@ -5,20 +5,22 @@
 #include <string>
 #include <memory>
 #include <core/fg/fg_render_pass.h>
+#include <rhi/rhi_resource.h>
+
 namespace zr{
     namespace core{
         
 
         struct ResourceDimensions
         {
-            VkFormat fmt = VK_FORMAT_UNDEFINED;
+            rhi::ColorFormat fmt = rhi::ColorFormat::None;
             uint16_t width = 0;
             uint16_t height = 0;
             uint16_t depth = 1;
             uint16_t layers = 1;
             uint16_t levels = 1;
             uint16_t samples = 1;
-            VkImageUsageFlags img_usage = 0;
+            rhi::TextureCreateFlags img_usage = 0;
         };
 
         enum RenderResourceType {
@@ -77,29 +79,35 @@ namespace zr{
         class FgRenderTextureResource : public FgRenderResource {
             public:
             FgRenderTextureResource(const std::string& name = "");
-            inline void add_img_usage(VkImageUsageFlags new_img_usage) {
+            inline void add_img_usage(rhi::TextureCreateFlags new_img_usage) {
                 _img_usage |= new_img_usage;
                 _attachment_info.img_usage = _img_usage;
             }
-            inline VkImageUsageFlags get_img_usage() const {
+            inline rhi::TextureCreateFlags get_img_usage() const {
                 return _img_usage;
             }
 
-            inline void set_attachment_info(const AttachmentInfo& attachment_info) { 
+            inline void set_attachment_info(const rhi::AttachmentInfo& attachment_info) { 
                 _attachment_info = attachment_info;
                 add_img_usage(_attachment_info.img_usage);
                 _attachment_info.img_usage = _img_usage;
             };
 
-            inline const AttachmentInfo& get_attachment_info() const {
+            inline const rhi::AttachmentInfo& get_attachment_info() const {
                 return _attachment_info;
             }
 
-            
+            inline uint16_t get_first_pass_idx() const { return _first_pass_idx; }
+            inline uint16_t get_last_pass_idx() const { return _last_pass_idx; }
+            inline void set_first_pass_idx(uint16_t idx) { _first_pass_idx = idx; }
+            inline void set_last_pass_idx(uint16_t idx) { _last_pass_idx = idx; }
+
             private:
             
-            AttachmentInfo _attachment_info;
-            VkImageUsageFlags _img_usage;
+            rhi::AttachmentInfo _attachment_info;
+            rhi::TextureCreateFlags _img_usage;
+            uint16_t _first_pass_idx = UINT16_MAX;
+            uint16_t _last_pass_idx = 0;
         };
     }
 }

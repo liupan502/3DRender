@@ -12,6 +12,9 @@
 #include <string.h>
 #include <algorithm>
 
+#include <rhi/rhi_resource.h>
+#include <texture_cache.h>
+
 
 using namespace zr::core;
 
@@ -22,8 +25,6 @@ bool FrameGraph::contains_tex_res(const std::string &name) const {
 std::shared_ptr<FgRenderTextureResource> FrameGraph::get_tex_res(const std::string& name) {
     if (_tex_res_map.find(name) == _tex_res_map.end()) {
         _tex_res_map.insert(std::make_pair(name, std::make_shared<FgRenderTextureResource>()));
-        // _tex_res_map[name]->add_img_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        // _tex_res_map[name]->add_img_usage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     }
     return _tex_res_map[name];
 }
@@ -38,206 +39,263 @@ std::shared_ptr<FgRenderPass> FrameGraph::add_pass(const std::string &pass_name,
     return _render_pass_map[pass_name];
 }
 
-void FrameGraph::seperate_render_pass() {
-    std::unordered_set<std::string> start_pass_names;
-    start_pass_names.insert(_swapchain_pass_name);
-    std::unordered_set<std::string> used_pass_names;
-    while(true) {
-        if (start_pass_names.size() == 0) {
-            break;
-        }
-        auto pass_name = *start_pass_names.begin();
-        auto pass = _render_pass_map[pass_name];
-        // start_pass_names.erase(start_pass_names.begin());
-
-        std::shared_ptr<FgRenderPassGroup> group = std::make_shared<FgRenderPassGroup>(this);
-        _groups.emplace_back(group);
-        // group->insert_pass(pass_name);
-
-        std::unordered_set<std::string> tmp_pass_names;
-        tmp_pass_names.insert(pass_name);
-        auto fetch_pass = [this](std::unordered_set<std::string>& pass_set, const std::vector<std::string>& res_names) {
-            for (uint16_t i = 0; i < res_names.size(); i++) {
-                if (!contains_tex_res(res_names[i])) {
-                    continue;
-                }
-                auto tex = get_tex_res(res_names[i]);
-                std::unordered_set<std::string> tmp_passes = tex->get_read_passes();
-                std::unordered_set<std::string> passes;
-                for (auto& pass_name : tmp_passes) {
-                    auto tex_samples = _render_pass_map[pass_name]->get_texture_samples();
-                    bool is_tex_sample = false;
-                    for (auto& tex_sample_name : tex_samples) {
-                        if (tex_sample_name == res_names[i]) {
-                            is_tex_sample = true;
-                            break;
-                        }
-                    }
-                    if (is_tex_sample) {
-                        continue;
-                    }
-                    passes.insert(pass_name);
-                }
-                passes.insert(tex->get_write_pass());
-               
-                pass_set.insert(passes.begin(), passes.end());
-            }
-        };
-
-        while(true) {
-            if (tmp_pass_names.size() == 0 ) {
-                break;
-            }
-            auto tmp_pass_name = *tmp_pass_names.begin();
-            
-            if (used_pass_names.find(tmp_pass_name) != used_pass_names.end()) {
-                tmp_pass_names.erase(tmp_pass_name);
-                continue;
-            }
-
-            auto tmp_pass = _render_pass_map[tmp_pass_name];
-
-            // auto color_inputs = tmp_pass->get_color_inputs();
-            fetch_pass(tmp_pass_names, tmp_pass->get_color_inputs());
-
-            fetch_pass(tmp_pass_names, tmp_pass->get_depth_stencil_inputs());
-
-            fetch_pass(tmp_pass_names, tmp_pass->get_color_outputs());
-
-            fetch_pass(tmp_pass_names, tmp_pass->get_resloved_outputs());
-
-            fetch_pass(tmp_pass_names, tmp_pass->get_depth_stencil_outputs());
-
-            auto tex_samples = tmp_pass->get_texture_samples();
-            for (uint16_t i = 0; i < tex_samples.size(); i++) {
-                auto tex = get_tex_res(tex_samples[i]);
-                start_pass_names.insert(tex->get_write_pass());
-            }
-
-            group->insert_pass(tmp_pass_name);
-            used_pass_names.insert(tmp_pass_name);
-            _render_pass_map[tmp_pass_name]->set_group(group);
-            tmp_pass_names.erase(tmp_pass_name);
-        }
-
-        for (auto it = start_pass_names.begin(); it != start_pass_names.end();) {
-            if (used_pass_names.find(*it) != used_pass_names.end()) {
-                it = start_pass_names.erase(it);
-            }
-            else {
-                it++;
-            }
-        }
-    }
-}
-
-void FrameGraph::bake(std::shared_ptr<Device> device, 
-                        std::shared_ptr<Swapchain> swapchain,
-                        std::shared_ptr<CommandPool> cmd_pool) {
+void FrameGraph::bake() {
     if (!need_bake()) {
         return;
     }
 
-    create_images(device, swapchain->get_display_image_views().size());
+    create_images(/*swapchain->get_display_image_views().size()*/ 1);
+    create_images(/*swapchain->get_display_image_views().size()*/ 1);
 
-    seperate_render_pass();
-    
-    order_group();
+    order_passes();
 
-    for (uint16_t i = 0; i < _groups.size(); i++) {
-        _groups[i]->bake(device, swapchain);
-    }
-
-    create_cmd_bufs(device, swapchain, cmd_pool);
+    compute_texture_lifetimes();
 
     _need_bake = false;
 }
 
-void FrameGraph::create_cmd_bufs(std::shared_ptr<Device> device, 
-                                    std::shared_ptr<Swapchain> swapchain,
-                                    std::shared_ptr<CommandPool> cmd_pool) {
-    uint32_t count = swapchain->get_display_image_views().size();
-    _cmd_bufs.clear();
-    for (uint32_t i = 0; i < count; i++) {
-        _cmd_bufs.emplace_back(std::make_shared<CommandBuffer>(device, cmd_pool));
+void FrameGraph::execute() {
+    for (uint16_t i = 0; i < _ordered_passes.size(); i++) {
+        auto& pass = _render_pass_map[_ordered_passes[i]];
+
+        PassResources res;
+
+        const std::vector<std::string>& inputs = pass->get_inputs();
+        for (auto& tex_name : inputs) {
+            if (_tex_res_map.find(tex_name) == _tex_res_map.end()) continue;
+            auto& tex_res = _tex_res_map[tex_name];
+            auto& img_name = tex_res->get_attachment_info().img_name;
+            auto it = _tex_handle_map.find(img_name);
+            if (it != _tex_handle_map.end()) {
+                res.input_textures.emplace_back(it->second);
+            }
+        }
+
+        rhi::RenderTargetCreateInfo ci;
+        ci.is_swapchain = (_swapchain_pass_name == _ordered_passes[i]);
+        auto outputs = pass->get_outputs();
+        for (auto& tex_name : outputs) {
+            if (_tex_res_map.find(tex_name) == _tex_res_map.end()) continue;
+            auto& tex_res = _tex_res_map[tex_name];
+            auto& attach_info = tex_res->get_attachment_info();
+            auto& img_name = attach_info.img_name;
+
+            auto it = _tex_handle_map.find(img_name);
+            if (it == _tex_handle_map.end()) {
+                rhi::TextureCreateInfo ci;
+                ci.width = attach_info.width;
+                ci.height = attach_info.height;
+                ci.depth = attach_info.depth;
+                ci.layer_num = attach_info.layer_num;
+                ci.mip_num = attach_info.mip_num;
+                ci.format = attach_info.fmt;
+                ci.flags = attach_info.img_usage | rhi::TextureCreateFlagBit::ShaderResource;
+
+                auto img = TexturePool::instance().acquire(ci);
+                _tex_handle_map[img_name] = img;
+            }
+
+            rhi::Attachment attachment = { attach_info, _tex_handle_map[img_name] };
+            if (attach_info.img_usage & rhi::TextureCreateFlagBit::RenderTargetable) {
+                ci.color_attachments.emplace_back(std::move(attachment));
+            }
+            else if (attach_info.img_usage & rhi::TextureCreateFlagBit::DepthStencilTargetable){
+                ci.depth_attachment = std::move(attachment);
+            }
+        }
+
+        if (!ci.color_attachments.empty() || ci.depth_attachment.first.fmt != rhi::ColorFormat::None) {
+            res.render_target = rhi::rhi_instance->create_render_target(ci);
+        }
+
+        pass->prepare(res);
+
+        // Begin render pass
+        if (res.render_target) {
+            rhi::RenderPassParams params{};
+            auto display_size = pass->get_display_size();
+            params.vp.left = 0;
+            params.vp.top = 0;
+            params.vp.width = display_size.width;
+            params.vp.height = display_size.height;
+            params.ci.color = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            params.ci.depth = 1.0f;
+            params.ci.stencil = 0;
+
+            for (auto& tex_name : outputs) {
+                auto it = _tex_res_map.find(tex_name);
+                if (it != _tex_res_map.end()) {
+                    auto& att = it->second->get_attachment_info();
+                    if (att.img_usage & static_cast<uint64_t>(rhi::TextureCreateFlagBit::RenderTargetable)) {
+                        params.ci.color = att.color_clear_val;
+                        break;
+                    }
+                }
+            }
+
+            // 深度/模板清除值必须来自深度-模板输出，而不是颜色输出
+            for (auto& tex_name : pass->get_depth_stencil_outputs()) {
+                auto it = _tex_res_map.find(tex_name);
+                if (it == _tex_res_map.end()) continue;
+                auto& att = it->second->get_attachment_info();
+                params.ci.depth = att.depth_clear_val;
+                params.ci.stencil = att.stencil_clear_val;
+                break;
+            }
+
+            rhi::rhi_instance->begin_render_pass(res.render_target, params);
+        }
+
+        pass->execute(res);
+
+        if (res.render_target) {
+            rhi::rhi_instance->end_render_pass();
+        }
+
+        for (auto& pair : _tex_res_map) {
+            auto& tex_res = pair.second;
+            if (tex_res->get_last_pass_idx() == i) {
+                auto& img_name = tex_res->get_attachment_info().img_name;
+                auto it = _tex_handle_map.find(img_name);
+                if (it != _tex_handle_map.end()) {
+                    TexturePool::instance().release(it->second);
+                    _tex_handle_map.erase(it);
+                }
+            }
+        }
     }
 }
 
-void FrameGraph::execute(uint16_t active_frame_idx, std::shared_ptr<Device> device) {
-    _active_frame_idx = active_frame_idx;
+void FrameGraph::order_passes() {
+    std::unordered_map<std::string, std::unordered_set<std::string>> dependencies;
 
-    for (uint16_t i = 0; i < _groups.size(); i++) {
-        _groups[i]->prepare_renderpasses(device);
-    }
+    for (auto& pair : _render_pass_map) {
+        auto& pass_name = pair.first;
+        auto& pass = pair.second;
+        std::unordered_set<std::string> dependency;
 
-    auto cmd_buf = _cmd_bufs[_active_frame_idx];
-    cmd_buf->begin();
-    for (uint16_t i = 0; i < _groups.size(); i++) {
-        _groups[i]->execute(device, active_frame_idx, cmd_buf);
-    }
-    cmd_buf->end();
-}
-
-std::shared_ptr<ImageView> FrameGraph::get_image_view(const std::string& tex_name) {
-    uint32_t idx = 0;
-    if (_img_views_map[tex_name].size() > 1) {
-        idx = _active_frame_idx;
-    }
-    return _img_views_map[tex_name][idx];
-}
-
-void FrameGraph::add_image_view(const std::string& tex_name, std::shared_ptr<ImageView> img_view) {
-    if (_img_views_map.find(tex_name) == _img_views_map.end()) {
-        _img_views_map.insert({tex_name, {img_view}});
-    }
-    else {
-        _img_views_map[tex_name].emplace_back(img_view);
-    }
-}
-
-
-void FrameGraph::order_group() {
-    std::map<int, std::unordered_set<int>> dependencies;
-
-    for (uint16_t i = 0; i < _groups.size(); i++) {
-        std::unordered_set<int> dependency;
-        for (uint16_t j = 0; j < _groups.size(); j++) {
-            if (i == j) {
+        const std::vector<std::string>& inputs = pass->get_inputs();
+        for (auto& input : inputs) {
+            if (_tex_res_map.find(input) == _tex_res_map.end()) {
                 continue;
             }
-            if (_groups[j]->is_depended(_groups[i])) {
-                dependency.insert(j);
+            auto& write_pass = _tex_res_map[input]->get_write_pass();
+            if (!write_pass.empty() && write_pass != pass_name) {
+                dependency.insert(write_pass);
             }
         }
-        dependencies.insert({i, dependency});
-    }
 
-    std::vector<std::shared_ptr<FgRenderPassGroup>> tmp_groups;
-    while(true) {
-        if (dependencies.size() == 0) {
-            break;
-        }
-        for (auto it = dependencies.begin(); it != dependencies.end(); it++) {
-            if (it->second.size() > 0) {
+        const std::vector<std::string>& tex_samples = pass->get_texture_samples();
+        for (auto& tex_name : tex_samples) {
+            if (_tex_res_map.find(tex_name) == _tex_res_map.end()) {
                 continue;
             }
-            int idx = it->first;
-            dependencies.erase(it);
-            tmp_groups.emplace_back(_groups[idx]);
-            for (auto it = dependencies.begin(); it != dependencies.end(); it++) {
-                it->second.erase(idx);
+            auto& write_pass = _tex_res_map[tex_name]->get_write_pass();
+            if (!write_pass.empty() && write_pass != pass_name) {
+                dependency.insert(write_pass);
             }
-            break;
+        }
+
+        dependencies.insert({pass_name, dependency});
+    }
+
+    std::unordered_map<std::string, uint16_t> depended_count_map;
+    for (auto& it : dependencies) {
+        depended_count_map.insert(std::make_pair(it.first, 0));
+    }
+
+    for (auto& it : dependencies) {
+        for (auto& depend_pass_name : it.second) {
+            if (depended_count_map.find(depend_pass_name) != depended_count_map.end()) {
+                ++depended_count_map[depend_pass_name];
+            }
         }
     }
 
-    _groups = tmp_groups;
+    while (depended_count_map.size()) {
+        bool found = false;
+        std::string pass_name;
+        for (auto& it : depended_count_map) {
+            if (it.second == 0) {
+                pass_name = it.first;
+                found = true;
+                break;
+            }
+        }
+        assert(found);
 
-    std::reverse(_groups.begin(), _groups.end());
+        _ordered_passes.emplace_back(pass_name);
+        depended_count_map.erase(pass_name);
+        const std::unordered_set<std::string>& deps = dependencies[pass_name];
+        for (auto& depend_pass_name : deps) {
+            if (depended_count_map.find(depend_pass_name) != depended_count_map.end()) {
+                --depended_count_map[depend_pass_name];
+            }
+        }
+    }
+
+    std::reverse(_ordered_passes.begin(), _ordered_passes.end());
 }
 
-void FrameGraph::create_images(std::shared_ptr<Device> device, uint8_t swapchain_num) {
-    std::unordered_map<std::string, AttachmentInfo> img_infos;
+void FrameGraph::compute_texture_lifetimes() {
+    std::unordered_map<std::string, uint16_t> pass_index_map;
+    for (uint16_t i = 0; i < _ordered_passes.size(); i++) {
+        pass_index_map[_ordered_passes[i]] = i;
+    }
+
+    for (auto& pair : _tex_res_map) {
+        auto& tex_res = pair.second;
+        tex_res->set_first_pass_idx(UINT16_MAX);
+        tex_res->set_last_pass_idx(0);
+    }
+
+    for (uint16_t i = 0; i < _ordered_passes.size(); i++) {
+        auto& pass = _render_pass_map[_ordered_passes[i]];
+
+        auto outputs = pass->get_outputs();
+        for (auto& tex_name : outputs) {
+            if (_tex_res_map.find(tex_name) == _tex_res_map.end()) continue;
+            auto& tex_res = _tex_res_map[tex_name];
+            if (i < tex_res->get_first_pass_idx()) {
+                tex_res->set_first_pass_idx(i);
+            }
+        }
+
+        const std::vector<std::string>& tex_samples = pass->get_texture_samples();
+        for (auto& tex_name : tex_samples) {
+            if (_tex_res_map.find(tex_name) == _tex_res_map.end()) continue;
+            auto& tex_res = _tex_res_map[tex_name];
+            if (i > tex_res->get_last_pass_idx()) {
+                tex_res->set_last_pass_idx(i);
+            }
+        }
+
+        const std::vector<std::string>& inputs = pass->get_inputs();
+        for (auto& tex_name : inputs) {
+            if (_tex_res_map.find(tex_name) == _tex_res_map.end()) continue;
+            auto& tex_res = _tex_res_map[tex_name];
+            if (i > tex_res->get_last_pass_idx()) {
+                tex_res->set_last_pass_idx(i);
+            }
+        }
+    }
+
+    for (auto& pair : _tex_res_map) {
+        auto& tex_res = pair.second;
+        if (tex_res->get_first_pass_idx() == UINT16_MAX) {
+            const auto& write_pass = tex_res->get_write_pass();
+            if (!write_pass.empty() && pass_index_map.find(write_pass) != pass_index_map.end()) {
+                tex_res->set_first_pass_idx(pass_index_map[write_pass]);
+            }
+        }
+        if (tex_res->get_last_pass_idx() < tex_res->get_first_pass_idx()) {
+            tex_res->set_last_pass_idx(tex_res->get_first_pass_idx());
+        }
+    }
+}
+
+void FrameGraph::create_images(uint8_t swapchain_num) {
+    std::unordered_map<std::string, rhi::AttachmentInfo> img_infos;
     for (auto pass : _render_pass_map) {
         if (_swapchain_pass_name == pass.first) {
             continue;
@@ -258,7 +316,6 @@ void FrameGraph::create_images(std::shared_ptr<Device> device, uint8_t swapchain
 
                 assert(img_info.fmt == atta_info.fmt);
                 assert(img_info.samples == atta_info.samples);
-                // assert(img_info.clear_val == attachment_info)
                 
                 img_info.img_usage = img_info.img_usage | atta_info.img_usage;
                 
@@ -291,13 +348,19 @@ void FrameGraph::create_images(std::shared_ptr<Device> device, uint8_t swapchain
         extent.width = atta_info.width;
         extent.height = atta_info.height;
         extent.depth = atta_info.depth;
-        std::vector<std::shared_ptr<core::Image>> imgs;
+        std::vector<std::shared_ptr<rhi::Texture>> imgs;
         uint8_t count = atta_info.is_reused ? swapchain_num : 1;
         for (uint8_t i = 0; i < count; i++) {
-            std::shared_ptr<Image> img = std::make_shared<Image>(device, extent, atta_info.fmt,
-                                        atta_info.img_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                        atta_info.samples,
-                                        atta_info.level + 1, atta_info.layer + 1);
+            rhi::TextureCreateInfo ci;
+            ci.width = atta_info.width;
+            ci.height = atta_info.height;
+            ci.depth = atta_info.depth;
+            ci.layer_num = atta_info.layer + 1;
+            ci.mip_num = atta_info.level + 1;
+            ci.format = atta_info.fmt;
+            ci.flags = atta_info.img_usage;
+
+            auto img = TexturePool::instance().acquire(ci);
             imgs.emplace_back(img);
         }
         
@@ -305,19 +368,44 @@ void FrameGraph::create_images(std::shared_ptr<Device> device, uint8_t swapchain
     }
 }
 
-std::shared_ptr<Image> FrameGraph::get_image(const std::string& img_name, uint8_t idx) {
+void FrameGraph::add_image_view(const std::string& tex_name, std::shared_ptr<ImageView> img_view) {
+    _image_view_map[tex_name] = img_view;
+}
+
+std::shared_ptr<ImageView> FrameGraph::get_image_view(const std::string& tex_name) {
+    auto it = _image_view_map.find(tex_name);
+    if (it == _image_view_map.end()) return nullptr;
+    return it->second;
+}
+
+rhi::TextureRef FrameGraph::get_texture_handle(const std::string& tex_name) {
+    auto it = _tex_res_map.find(tex_name);
+    if (it == _tex_res_map.end()) return nullptr;
+    auto& img_name = it->second->get_attachment_info().img_name;
+    auto hit = _tex_handle_map.find(img_name);
+    if (hit == _tex_handle_map.end()) return nullptr;
+    return hit->second;
+}
+
+void FrameGraph::set_swapchain_texture(rhi::TextureRef tex) {
+    if (_swapchain_pass_name.empty()) return;
+    auto pass_it = _render_pass_map.find(_swapchain_pass_name);
+    if (pass_it == _render_pass_map.end()) return;
+    const auto& color_outputs = pass_it->second->get_color_outputs();
+    if (color_outputs.empty()) return;
+    auto tex_res_it = _tex_res_map.find(color_outputs[0]);
+    if (tex_res_it == _tex_res_map.end()) return;
+    const auto& img_name = tex_res_it->second->get_attachment_info().img_name;
+    _tex_handle_map[img_name] = tex;
+}
+
+std::shared_ptr<rhi::Texture> FrameGraph::get_image(const std::string& img_name, uint8_t idx) {
     if (_imgs_map.find(img_name) == _imgs_map.end()) {
         return nullptr;
     }
 
     assert(_imgs_map[img_name].size() > idx);
     return _imgs_map[img_name][idx];
-}
-
-void FrameGraph::set_viewport(VkViewport viewport) {
-    for (auto pair : _render_pass_map) {
-        pair.second->get_setup_data().renderer_interface->set_viewport(viewport);
-    }
 }
 
 void FrameGraph::reset() {
@@ -330,14 +418,14 @@ void FrameGraph::reset() {
     if (_render_pass_map.size() > 0) {
         _render_pass_map.clear();
     }
-    if (_cmd_bufs.size() > 0) {
-        _cmd_bufs.clear();
+    if (_ordered_passes.size() > 0) {
+        _ordered_passes.clear();
     }
-    if (_groups.size() > 0) {
-        _groups.clear();
+    if (_tex_handle_map.size() > 0) {
+        _tex_handle_map.clear();
     }
-    if (_img_views_map.size() > 0) {
-        _img_views_map.clear();
+    if (_image_view_map.size() > 0) {
+        _image_view_map.clear();
     }
 }
 

@@ -3,141 +3,138 @@
 #include <core/descriptor.h>
 #include <core/buffer.h>
 #include <core/command_buffer.h>
-#include <core/shader_module.h>
 #include <core/fg/fg_render_pass.h>
 #include <core/sampler.h>
 #include <scenegraph/components/material.h>
+#include <utils/file_helper.h>
 
 using namespace zr;
 using namespace zr::core;
 
-void QuadRenderer::prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass, 
-                                        std::shared_ptr<Device> device) {
-    if (!_quad_mesh_buf) {
-        _quad_mesh_buf = std::make_shared<Buffer>(device, (VkDeviceSize)(6 * sizeof(float)), 
-                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+void QuadRenderer::prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass, const PassResources& res) {
+    if (!_quad_rhi_buf) {
+        auto size = 6 * sizeof(float);
+        uint32_t stride = 0;
+        rhi::BufferCreateInfo bufferInfo{};
+        bufferInfo.size = size;
+        bufferInfo.stride = 0;
+        bufferInfo.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::VertexBuffer);
+        _quad_rhi_buf = rhi::rhi_instance->create_buffer(bufferInfo);
         float data[6] = {-1.0f, -3.0f, -1.0f, 1.0f, 3.0f, 1.0f};
-        _quad_mesh_buf->update((uint8_t*)data, sizeof(float) * 6);                    
+        rhi::rhi_instance->update_buffer(_quad_rhi_buf, data, size, 0);
     }
 
-    prepare_desc(renderpass, device);    
+    if (!_quad_rhi_idx_buf) {
+        rhi::BufferCreateInfo idx_ci{};
+        idx_ci.size = 3 * sizeof(uint16_t);
+        idx_ci.stride = 0;
+        idx_ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::IndexBuffer);
+        _quad_rhi_idx_buf = rhi::rhi_instance->create_buffer(idx_ci);
+        uint16_t idx_data[3] = {0, 1, 2};
+        rhi::rhi_instance->update_buffer(_quad_rhi_idx_buf, idx_data, sizeof(idx_data), 0);
+    }
+
+    prepare_desc(renderpass, res);
 }
 
-void QuadRenderer::reset_viewport(FgRenderPass *renderpass) {
+    void QuadRenderer::reset_viewport(FgRenderPass *renderpass) {
     auto display_size = renderpass->get_display_size();
     _viewport = {0, 0,
                  (float)display_size.width, (float)display_size.height, 0, 1.0};
 }
 
-void QuadRenderer::prepare_desc(FgRenderPass* renderpass, std::shared_ptr<Device> device) {
+void QuadRenderer::prepare_desc(FgRenderPass* renderpass, const PassResources& res) {
     if (!_desc_set) {
-        _pipeline = _pipeline_mgr->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
-                                    std::vector<std::vector<sg::VertexAttribute>>());
-        _desc_set = _pipeline->get_desc_pool()->get_available_desc_sets(1)[0];
-
-        // _desc_set->update_desc_set_texture(nullptr, 0);
+        _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
+                                    std::vector<std::vector<sg::VertexAttribute>>(),
+                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
+                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
+        _desc_set = _pipeline->get_available_desc_set();
     }
 
-    auto view = renderpass->get_input_views()[0];
-    // _desc_set->update_desc_set_input_attachment(view, 0);
-    std::shared_ptr<Sampler> sampler = std::make_shared<Sampler>(device);
-    _desc_set->update_desc_set_texture(sampler, view, 0);
+    if (!res.input_textures.empty()) {
+        if (!_sampler) {
+            rhi::SampleStateCreateInfo sampler_ci{};
+            _sampler = rhi::rhi_instance->create_sample_state(sampler_ci);
+        }
+        _desc_set->update_desc_set_texture(_sampler, res.input_textures[0], 0);
+    }
 
     reset_viewport(renderpass);
 }
 
-void QuadRenderer::render_scene(sg::Scene* scene, 
-            std::shared_ptr<CommandBuffer> cmd_buf) {
-    /*auto pipeline = _pipeline_mgr->get_pipeline(LightInfo(),
-                                                std::make_shared<sg::Material>(nullptr),
-                                std::vector<std::vector<sg::VertexAttribute>>());
+void QuadRenderer::render_scene(sg::Scene* scene,
+            const PassResources& res) {
+    
+    rhi::RenderPrimitive primitive{};
+    rhi::VertexBuffer vtx_buf;
+    vtx_buf.buffer = _quad_rhi_buf;
+    vtx_buf.attribute = rhi::VertexAttribute::Position;
+    vtx_buf.binding = 0;
+    vtx_buf.location = 0;
+    vtx_buf.offset = 0;
+    vtx_buf.stride = sizeof(float) * 2;
+    vtx_buf.format = rhi::ColorFormat::R32G32_SFLOAT;
+    primitive.vtx_bufs.emplace_back(vtx_buf);
+    primitive.idx_buf = _quad_rhi_idx_buf;
+    if (_desc_set) {
+        primitive.desc_set = _desc_set->get_rhi_desc_set();
+    }
 
-    pipeline->bind(cmd_buf);*/
-    // vkCmdSetViewport()
-    vkCmdSetViewport(cmd_buf->get(), 0, 1, &_viewport);
-    _pipeline->bind(cmd_buf);
-    _desc_set->bind(cmd_buf, _pipeline->get_pipeline_layout());
-    VkDeviceSize offset = 0;
-    VkBuffer vtx_buf = _quad_mesh_buf->get();
-    vkCmdBindVertexBuffers(cmd_buf->get(), 0, 1, &vtx_buf, &offset);
-    vkCmdDraw(cmd_buf->get(), 3, 1, 0, 0);
+    rhi::rhi_instance->draw(_pipeline->get_rhi_pipeline(), primitive, 0, 3, 1);
 }
 
-QuadPipeline::QuadPipeline(std::shared_ptr<Device> device,
+QuadPipeline::QuadPipeline(
             std::shared_ptr<FgRenderPass> render_pass, uint32_t subpass_idx, 
             PipelineFeature feature
             , const std::map<std::string, std::string>& shader_path_map, 
-                const std::vector<DescriptorBindingInfo>& binding_infos) : _shader_path_map(shader_path_map),
-                Pipeline(device, feature) {
+                const std::vector<rhi::DescriptorBindingInfo>& binding_infos) : _shader_path_map(shader_path_map),
+                Pipeline(feature) {
 
-    /*std::vector<DescriptorBindingInfo> binding_infos;
-    DescriptorBindingInfo binding_info{};
-    binding_info.binding_idx = 0;
-    binding_info.desc_count = 1;
-    // binding_info.desc_type = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
-    binding_info.desc_type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    binding_info.shader_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    binding_infos.emplace_back(binding_info);*/
-    
-    _desc_pool = std::make_shared<DescriptorPool>(device, binding_infos, 10);
-    _desc_layout = _desc_pool->get_layout();
-    _layout = std::make_shared<PipelineLayout>(_device, _desc_layout);
-    create(render_pass, subpass_idx, _layout);
+    _desc_layout = std::make_shared<DescriptorLayout>(binding_infos);
+
+    create_shader_stage();
+    create_color_blend_state();
+    create_vtx_input_state();
+    create_depth_stencil_state();
+
+    _ci.viewport = {0, 0, 0, 0};
+    _ci.sample_count = feature.get_sample_count();
+    _ci.cull_mode = rhi::CullMode::CM_NONE;
+    _ci.descriptor_set_layout = _desc_layout->get_rhi_layout();
+    _rhi_pipeline = rhi::rhi_instance->create_graphics_pipeline(_ci);
 }
 
 void QuadPipeline::create_color_blend_state() {
-    _color_blend_state = {};
-    _color_blend_state.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    _color_blend_state.logicOpEnable = VK_FALSE;
-    _vk_pipeline_color_blend_states.clear();
-    VkPipelineColorBlendAttachmentState vk_pipeline_color_blend_state = VkPipelineColorBlendAttachmentState{
-        .blendEnable = VK_FALSE,
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
-    };
-    _vk_pipeline_color_blend_states.emplace_back(vk_pipeline_color_blend_state);
-    _color_blend_state.pAttachments = _vk_pipeline_color_blend_states.data();
-    _color_blend_state.attachmentCount = _vk_pipeline_color_blend_states.size();
+    _ci.color_blend_attachments.clear();
+    rhi::ColorBlendAttachmentState attachment{};
+    attachment.blend_enable = false;
+    attachment.color_write_mask = 0xF;
+    _ci.color_blend_attachments.emplace_back(attachment);
 }
 
 void QuadPipeline::create_vtx_input_state() {
-    _vk_input_binding_descs.clear();
-    _vk_input_attri_descs.clear();
-    VkVertexInputBindingDescription binding_desc = VkVertexInputBindingDescription{
-                .binding = 0,
-                .stride = sizeof(float) * 2,
-                .inputRate = VK_VERTEX_INPUT_RATE_VERTEX
-    };
-    _vk_input_binding_descs.emplace_back(binding_desc);
+    _ci.vertex_bindings.clear();
+    _ci.vertex_attributes.clear();
 
-    auto attr_desc = VkVertexInputAttributeDescription{
-                    .location = 0,
-                    .binding = 0,
-                    .format = VK_FORMAT_R32G32_SFLOAT,
-                    .offset = 0};
-    _vk_input_attri_descs.emplace_back(attr_desc);            
-    
+    rhi::VertexBindingDesc binding_desc{};
+    binding_desc.binding = 0;
+    binding_desc.stride = sizeof(float) * 2;
+    binding_desc.input_rate = rhi::VertexInputRate::VIR_VERTEX;
+    _ci.vertex_bindings.emplace_back(binding_desc);
 
-    _vtx_input_state =   VkPipelineVertexInputStateCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-            .pNext = nullptr,
-            .vertexBindingDescriptionCount = static_cast<uint32_t>(_vk_input_binding_descs.size()),
-            .pVertexBindingDescriptions = _vk_input_binding_descs.data(),
-            .vertexAttributeDescriptionCount = static_cast<uint32_t>(_vk_input_attri_descs.size()),
-            .pVertexAttributeDescriptions = _vk_input_attri_descs.data(),
-    };
+    rhi::VertexAttributeDesc attr_desc{};
+    attr_desc.location = 0;
+    attr_desc.binding = 0;
+    attr_desc.format = rhi::ColorFormat::R32G32_SFLOAT;
+    attr_desc.offset = 0;
+    _ci.vertex_attributes.emplace_back(attr_desc);
 }
 
 void QuadPipeline::create_depth_stencil_state() {
-    _depth_stencil_state = VkPipelineDepthStencilStateCreateInfo{};
-    _depth_stencil_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    _depth_stencil_state.stencilTestEnable = VK_FALSE;
-    _depth_stencil_state.depthBoundsTestEnable = VK_FALSE;
-    _depth_stencil_state.depthCompareOp = VK_COMPARE_OP_LESS;
-    _depth_stencil_state.depthWriteEnable = VK_FALSE;
-    _depth_stencil_state.depthTestEnable = VK_FALSE;
-    _depth_stencil_state.minDepthBounds = 0.0f;
-    _depth_stencil_state.maxDepthBounds = 1.0f;
+    _ci.depth_test_enable = false;
+    _ci.depth_write_enable = false;
+    _ci.depth_compare_op = rhi::CompareOp::CO_LESS;
 }
 
 void QuadPipeline::create_dynamic_states() {
@@ -153,47 +150,50 @@ void QuadPipeline::create_dynamic_states() {
 
 void QuadPipeline::create_shader_stage() {
     // vertex shader
-    bool vert_is_bin = _shader_path_map["vert"].ends_with(".spv");
-    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, _shader_path_map["vert"].c_str(), vert_is_bin, _feature.get_defines()));
+    {
+        auto spirv = utils::FileHelper().load_content(_shader_path_map["vert"].c_str());
+
+        rhi::ShaderModuleCreateInfo ci{};
+        ci.type = rhi::ShaderModuleType::SMT_VERTEX;
+        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
+        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.is_bin = true;
+
+        _ci.vertex_shader = rhi::rhi_instance->create_shader_module(ci);
+    }
 
     // fragment shader
-    bool frag_is_bin = _shader_path_map["frag"].ends_with(".spv");
-    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, _shader_path_map["frag"].c_str(), frag_is_bin, _feature.get_defines()));
+    {
+        auto spirv = utils::FileHelper().load_content(_shader_path_map["frag"].c_str());
 
-    // std::vector<VkPipelineShaderStageCreateInfo> cis {};
+        rhi::ShaderModuleCreateInfo ci{};
+        ci.type = rhi::ShaderModuleType::SMT_FRAGMENT;
+        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
+        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.is_bin = true;
 
-    VkPipelineShaderStageCreateInfo vtx_ci{};
-    vtx_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    vtx_ci.module = _shader_modules[0]->get();
-    vtx_ci.stage = VK_SHADER_STAGE_VERTEX_BIT;
-    vtx_ci.pName = "main";
-    _shader_cis.push_back(vtx_ci);
-
-    VkPipelineShaderStageCreateInfo frag_ci{};
-    frag_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    frag_ci.module = _shader_modules[1]->get();
-    frag_ci.pName = "main";
-    frag_ci.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    _shader_cis.push_back(frag_ci);
+        _ci.fragment_shader = rhi::rhi_instance->create_shader_module(ci);
+    }
 }
+    
 
 CreatePipelineFunc QuadRenderer:: get_pipeline_creator() {
-    CreatePipelineFunc cp = [](std::shared_ptr<Device> device, PipelineFeature feature,
+    CreatePipelineFunc cp = [](PipelineFeature feature,
                      std::shared_ptr<FgRenderPass> renderpass ,
                      uint16_t subpass_idx) -> std::shared_ptr<Pipeline>{
         std::map<std::string, std::string> shader_path_map;
         shader_path_map.insert({"vert", "shaders/spv/quad.vert.spv"});
         shader_path_map.insert({"frag", "shaders/spv/quad.frag.spv"}); 
 
-        std::vector<DescriptorBindingInfo> binding_infos;
-        DescriptorBindingInfo binding_info{};
+        std::vector<rhi::DescriptorBindingInfo> binding_infos;
+        rhi::DescriptorBindingInfo binding_info{};
         binding_info.binding_idx = 0;
         binding_info.desc_count = 1;
-        binding_info.desc_type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding_info.shader_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        binding_info.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
+        binding_info.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info);     
 
-        return std::make_shared<QuadPipeline>(device, renderpass, subpass_idx, feature, shader_path_map, binding_infos);
+        return std::make_shared<QuadPipeline>(renderpass, subpass_idx, feature, shader_path_map, binding_infos);
     };
     return cp;
 }

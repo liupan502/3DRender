@@ -42,7 +42,7 @@ uint64_t get_now_ms() {
     li.LowPart = ft.dwLowDateTime;
     li.HighPart = ft.dwHighDateTime;
 
-    // 转换为毫秒表示
+    // convert to milliseconds
     return li.QuadPart / 10000;
 #else
     struct timeval time;
@@ -51,15 +51,25 @@ uint64_t get_now_ms() {
 #endif 
 }
 
- void AnimationManager::add_animation(const std::string& name, std::shared_ptr<Animation> animation) {
-    _animation_map.insert(std::make_pair(name, animation));
+ void AnimationManager::add_animation(uint32_t key, std::shared_ptr<Animation> animation) {
+    _animation_map[key] = animation;
 }
 
-std::shared_ptr<Animation> AnimationManager::get_animation(const std::string &name) {
-    if (_animation_map.find(name) == _animation_map.end()) {
+uint32_t AnimationManager::add_animation(std::shared_ptr<Animation> animation) {
+    uint32_t key = _next_key++;
+    while (_animation_map.find(key) != _animation_map.end()) {
+        key = _next_key++;
+    }
+    _animation_map[key] = animation;
+    return key;
+}
+
+std::shared_ptr<Animation> AnimationManager::get_animation(uint32_t key) {
+    auto it = _animation_map.find(key);
+    if (it == _animation_map.end()) {
         return nullptr;
     }
-    return _animation_map[name];
+    return it->second;
 }
 
 void AnimationManager::update() {

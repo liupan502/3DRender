@@ -35,7 +35,7 @@ vec4 get_pre_pos() {
 vec3 _skinned_normal;
 
 void skin_tangent_space_vector(vec3 vector, int idx) {
-    int mat_idx = a_blend_indices[idx];
+    int mat_idx = int(a_blend_indices[idx]);
     mat4 mat = u_matrix_palettes.joint_matrices[mat_idx];
     float blend_weight = a_blend_weight[idx];
     vec4 tmp = vec4(vector.x, vector.y, vector.z, 0.0);

@@ -22,6 +22,9 @@ bool Application::init(AAssetManager* asset_mgr, ANativeWindow* window) {
     std::shared_ptr<sg::PerspectiveCamera> camera = node->add_component<sg::PerspectiveCamera>();
     _scene->set_active_camera(camera);
 
+    _view = std::make_shared<zr::engine::View>();
+    _view->set_scene(_scene);
+
     /*std::shared_ptr<sg::Node> node1 = _scene->add_node("direction_light_1");
     std::shared_ptr<sg::DirectionalLight> d_light1 = node1->add_component<sg::DirectionalLight>();
     d_light1->set_params(glm::vec3(0.5, 0.5, -0.5), glm::vec3(0.2, 0.2, 0.2));
@@ -50,7 +53,7 @@ bool Application::init(AAssetManager* asset_mgr, ANativeWindow* window) {
 }
 
 void Application::update(const std::string& json_content) {
-    _renderer.render_scene(_scene);
+    _renderer.render_scene(_view);
 }
 
 glm::vec3 Application::click_at_plane(float x, float y, float a, float b, float c, float d) {

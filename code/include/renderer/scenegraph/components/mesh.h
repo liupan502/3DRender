@@ -7,57 +7,28 @@
 #include <unordered_map>
 #include <scenegraph/node.h>
 #include <scenegraph/component.h>
+
+#include <rhi/rhi.h>
+
+namespace rhi{
+    class Buffer;
+}
 namespace zr {
-
-    namespace core{
-        class Buffer;
-        class Device;
-
-    }
 
     namespace sg {
 
-        enum VertexAttributeType {
-            VERTEX_ATTRI_NONE = 0,
-            VERTEX_ATTRI_POS = 1,
-            VERTEX_ATTRI_NORMAL = 1 << 1,
-            VERTEX_ATTRI_UV = 1 << 2,
-            VERTEX_ATTRI_COLOR = 1 << 3,
-            VERTEX_ATTRI_JOINT_8 = 1 << 4,
-            VERTEX_ATTRI_JOINT_16 = 1 << 5,
-            VERTEX_ATTRI_WEIGHT = 1 << 6,
-            VERTEX_ATTRI_MAX = 1 << 31
-        };
-
         class VertexAttribute {
         public:
-            VertexAttribute(uint32_t stride = 0, uint32_t offset = 0, VertexAttributeType type = VERTEX_ATTRI_POS, uint32_t buf_idx = 0);
+            VertexAttribute(uint32_t stride = 0, uint32_t offset = 0,
+                            rhi::VertexAttribute type = rhi::VertexAttribute::Position,
+                            uint32_t buf_idx = 0);
             uint32_t stride = 0;
             uint32_t offset = 0;
             uint32_t location = 0;
             uint32_t buf_idx = 0;
-            VertexAttributeType type;
+            rhi::VertexAttribute type;
 
             bool operator < (const VertexAttribute& other) const;
-        };
-
-        class SubMesh{
-
-        public:
-            void set_attribute(const std::string& name, const VertexAttribute& attribute);
-            bool get_attribute(const std::string& name, VertexAttribute& attribute);
-
-            inline std::shared_ptr<core::Buffer> get_vtx_buffer() { return _vtx_buffer;} ;
-            inline std::shared_ptr<core::Buffer> get_index_buffer() { return _index_buffer;};
-            inline uint32_t  get_indice_count(){ return _indice_count;};
-        private:
-            // uint32_t _idx_offset = 0;
-            // uint32_t vertices_cnt = 0;
-            // uint32_t vtx_indices = 0;
-            std::unordered_map<std::string, VertexAttribute> _vtx_attributes;
-            std::shared_ptr<core::Buffer> _vtx_buffer;
-            std::shared_ptr<core::Buffer> _index_buffer;
-            uint32_t _indice_count{0};
         };
 
         class Mesh : public Component{
@@ -66,17 +37,21 @@ namespace zr {
             virtual std::type_index get_type() const override;
             virtual ~Mesh() = default;
 
-            inline std::vector<std::shared_ptr<core::Buffer>> get_vtx_buffers() { return _vtx_buffers;} ;
-            inline std::shared_ptr<core::Buffer> get_index_buffer() { return _index_buffer;};
+            virtual void upload_data() = 0;
+
+            inline std::vector<std::shared_ptr<rhi::Buffer>> get_vtx_buffers() { return _vtx_buffers;} ;
+            inline std::shared_ptr<rhi::Buffer> get_index_buffer() { return _index_buffer;};
             inline uint32_t  get_indice_count(){ return _indice_count;};
             inline void set_indice_count(uint32_t indice_count) { _indice_count = indice_count;};
 
             Mesh(Node* node) : Component(node) {};
             inline void set_vtx_attrs(std::vector<std::vector<VertexAttribute>> vtx_attrs) { _vtx_attrs = vtx_attrs;};
             std::vector<std::vector<VertexAttribute>>  get_vtx_attrs() { return _vtx_attrs;};
+        
+            rhi::RenderPrimitive render_primitive() const;
         protected:
-            std::vector<std::shared_ptr<core::Buffer>> _vtx_buffers;
-            std::shared_ptr<core::Buffer> _index_buffer;
+            std::vector<std::shared_ptr<rhi::Buffer>> _vtx_buffers;
+            std::shared_ptr<rhi::Buffer> _index_buffer;
             uint32_t _indice_count{0};
 
             std::vector<std::weak_ptr<Node>> _nodes;
@@ -93,7 +68,7 @@ namespace zr {
 
         public:
             StaticMesh(Node* node) : Mesh(node) {};
-            virtual void upload_data(std::shared_ptr<core::Device> device) override;
+            virtual void upload_data() override;
             inline void add_vtx_mesh_buffer(MeshBuffer vtx_mesh_buffer) { _vtx_mesh_buffers.emplace_back(vtx_mesh_buffer);};
             inline void set_indice_mesh_buffer(MeshBuffer indice_mesh_buffer) { _indice_mesh_buffer = indice_mesh_buffer;};
         private:
@@ -130,15 +105,15 @@ namespace zr {
                     _is_dirty(true), _buf(nullptr) {};
             inline std::vector<Vertex>& get_vertices() { return _vertices;};
             inline std::vector<Triangle>& get_triangles() { return _triangles;};
-            virtual void upload_data(std::shared_ptr<core::Device> device) override;
+            virtual void upload_data() override;
             virtual ~DynamicMesh();
             void reset();
             void set_tri_size(uint16_t tri_size);
             inline uint32_t get_tri_size() const { return _tri_size; };
         protected:
             bool need_upload();  
-            void recreate_bufs(std::shared_ptr<core::Device> device);
-            void update_data(std::shared_ptr<core::Device> device);  
+            void recreate_bufs();
+            void update_data();  
         private:
             std::vector<Vertex> _vertices;
             std::vector<Triangle> _triangles;

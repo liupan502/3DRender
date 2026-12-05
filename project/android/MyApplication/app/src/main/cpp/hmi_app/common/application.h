@@ -20,6 +20,7 @@ namespace hmi_app{
         std::string _name{""};
         zr::MultiPassRenderer _renderer;
         std::shared_ptr<zr::sg::Scene> _scene;
+        std::shared_ptr<zr::engine::View> _view;
         uint32_t _window_width{0};
         uint32_t  _window_height{0};
 

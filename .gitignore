@@ -30,3 +30,20 @@
 *.exe
 *.out
 *.app
+
+# Build output
+build/
+
+# Windows artifacts
+nul
+.DS_Store
+
+# opencode local state
+.omo/
+
+# custom material build stamp
+**/shaders/spv/material/.stamp
+
+# Python cache
+__pycache__/
+

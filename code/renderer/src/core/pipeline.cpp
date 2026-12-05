@@ -8,12 +8,13 @@
 #include <scenegraph/components/mesh.h>
 #include <core/fg/fg_render_pass.h>
 #include <utils/log.h>
+#include <utils/shader_generator.h>
+#include <utils/file_helper.h>
 
 // #include "../../vulkan/vulkan_util.h"
 using namespace zr::core;
 
-Pipeline::Pipeline(std::shared_ptr<Device> device, PipelineFeature feature) : _device(device),
-                                                                              _feature(feature) {
+Pipeline::Pipeline(PipelineFeature feature) : _feature(feature) {
 }
 
 void Pipeline::create_vtx_input_state() {
@@ -26,7 +27,7 @@ void Pipeline::create_shader_stage(const std::map<VkShaderStageFlagBits, std::st
 
 bool Pipeline::create(std::shared_ptr<FgRenderPass> fg_render_pass, 
                       uint32_t subpass_idx,
-                      std::shared_ptr<PipelineLayout> layout) {
+                      std::shared_ptr<DescriptorLayout> desc_layout) {
     VkGraphicsPipelineCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
 
@@ -37,7 +38,7 @@ bool Pipeline::create(std::shared_ptr<FgRenderPass> fg_render_pass,
 
     // viewport state
     VkExtent2D extent = fg_render_pass->get_display_size();
-    create_viewport_state(extent);
+    create_viewport_state(glm::vec2((float)extent.width, (float)extent.height));
     ci.pViewportState = &_viewport_state;
 
     // multisample state
@@ -72,10 +73,12 @@ bool Pipeline::create(std::shared_ptr<FgRenderPass> fg_render_pass,
 
     create_dynamic_states();
     ci.pDynamicState = &_dynamic_state_info;
-    // ci.pDynamicState = nullptr;
 
-    // pipeline create pipeline layout
-    ci.layout = layout->get();
+    // pipeline layout
+    if (!_layout) {
+        _layout = std::make_shared<PipelineLayout>(_device, desc_layout);
+    }
+    ci.layout = _layout->get();
 
     ci.renderPass = fg_render_pass->get_render_pass()->get();
     ci.subpass = subpass_idx;
@@ -167,10 +170,11 @@ void Pipeline::create_color_blend_state() {
     _color_blend_state.attachmentCount = _vk_pipeline_color_blend_states.size();
 }
 
-void Pipeline::create_multisample_state(VkSampleCountFlagBits sample_count_flags_bits) {
+void Pipeline::create_multisample_state(rhi::SampleCount sample_count) {
 
     VkBool32 enable_multisample = VK_TRUE;
-    if (sample_count_flags_bits == VK_SAMPLE_COUNT_1_BIT) {
+    VkSampleCountFlagBits vk_sample_count = static_cast<VkSampleCountFlagBits>(sample_count);
+    if (vk_sample_count == VK_SAMPLE_COUNT_1_BIT) {
         enable_multisample = VK_FALSE;
     }
 
@@ -179,8 +183,7 @@ void Pipeline::create_multisample_state(VkSampleCountFlagBits sample_count_flags
     _multisample_state.alphaToCoverageEnable = VK_FALSE;
     _multisample_state.minSampleShading = 0;
     _multisample_state.sampleShadingEnable = VK_FALSE;
-    _multisample_state.rasterizationSamples = sample_count_flags_bits;
-    // VkSampleMask sample_mask = ~0u;
+    _multisample_state.rasterizationSamples = vk_sample_count;
     _multisample_state.pSampleMask = &_vk_sample_mask;
 }
 
@@ -194,22 +197,22 @@ void Pipeline::create_dynamic_states() {
     _dynamic_state_info.pDynamicStates = _dynamic_states.data();
 }
 
-void Pipeline::create_viewport_state(VkExtent2D extent) {
+void Pipeline::create_viewport_state(glm::vec2 display_size) {
     _viewport_state = VkPipelineViewportStateCreateInfo{};
     _viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
     _viewport_state.scissorCount = 1;
     
     _vk_scissor.offset.x = 0;
     _vk_scissor.offset.y = 0;
-    _vk_scissor.extent = extent,
+    _vk_scissor.extent = VkExtent2D{(uint32_t)display_size.x, (uint32_t)display_size.y};
 
     _viewport_state.pScissors = &_vk_scissor;
     _viewport_state.viewportCount = 1;
 
     _vk_viewport.x = 0;
     _vk_viewport.y = 0;
-    _vk_viewport.width = (float)extent.width;
-    _vk_viewport.height = (float)extent.height;
+    _vk_viewport.width = display_size.x;
+    _vk_viewport.height = display_size.y;
     _vk_viewport.minDepth = 0.0f;
     _vk_viewport.maxDepth = 1.0f;
 
@@ -225,16 +228,15 @@ void Pipeline::create_pipeline_cache() {
 }
 
 void BasePipeline::create_shader_stage() {
-    // vertex shader
-    // _shader_modules.push_back(std::make_shared<ShaderModule>(_device, "shaders/base.vert.spv"));
+    // Compute variant .spv paths from PipelineFeature
+    std::string vert_path = zr::utils::ShaderGenerator::get_shader_path("textured.vert", _feature);
+    std::string frag_path = zr::utils::ShaderGenerator::get_shader_path("textured.frag", _feature);
 
-    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, "shaders/textured.vert", false, _feature.get_defines()));
+    // vertex shader
+    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, vert_path.c_str()));
 
     // fragment shader
-    // _shader_modules.push_back(std::make_shared<ShaderModule>(_device, "shaders/base.frag.spv"));
-    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, "shaders/textured.frag", false, _feature.get_defines()));
-
-    // std::vector<VkPipelineShaderStageCreateInfo> cis {};
+    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, frag_path.c_str()));
 
     VkPipelineShaderStageCreateInfo vtx_ci{};
     vtx_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -251,34 +253,42 @@ void BasePipeline::create_shader_stage() {
     _shader_cis.push_back(frag_ci);
 }
 
-VkFormat get_data_format(zr::sg::VertexAttributeType type) {
-    VkFormat fmt;
+VkFormat get_data_format(rhi::VertexAttribute type) {
     switch (type) {
-        case zr::sg::VERTEX_ATTRI_POS:
-            fmt = VK_FORMAT_R32G32B32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_UV:
-            fmt = VK_FORMAT_R32G32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_COLOR:
-            fmt = VK_FORMAT_R32G32B32A32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_NORMAL:
-            fmt = VK_FORMAT_R32G32B32_SFLOAT;
-            break;
-        case zr::sg::VERTEX_ATTRI_JOINT_8:
-            fmt = VK_FORMAT_R8G8B8_UINT;
-            break;
-        case zr::sg::VERTEX_ATTRI_JOINT_16:
-            fmt = VK_FORMAT_R16G16B16A16_UINT;
-            break;
-        case zr::sg::VERTEX_ATTRI_WEIGHT:
-            fmt = VK_FORMAT_R32G32B32A32_SFLOAT;
-            break;
+        case rhi::VertexAttribute::Position:
+            return VK_FORMAT_R32G32B32_SFLOAT;
+        case rhi::VertexAttribute::UV:
+            return VK_FORMAT_R32G32_SFLOAT;
+        case rhi::VertexAttribute::Color:
+            return VK_FORMAT_R32G32B32A32_SFLOAT;
+        case rhi::VertexAttribute::Normal:
+        case rhi::VertexAttribute::Tangent:
+        case rhi::VertexAttribute::Bitangent:
+            return VK_FORMAT_R32G32B32_SFLOAT;
+        case rhi::VertexAttribute::Joint8:
+            return VK_FORMAT_R8G8B8_UINT;
+        case rhi::VertexAttribute::Joint16:
+            return VK_FORMAT_R16G16B16A16_UINT;
+        case rhi::VertexAttribute::Weight:
+            return VK_FORMAT_R32G32B32A32_SFLOAT;
+        case rhi::VertexAttribute::None:
         default:
-            break;
+            return VK_FORMAT_R32G32B32_SFLOAT;
     }
-    return fmt;
+}
+
+static rhi::ColorFormat get_rhi_data_format(rhi::VertexAttribute type) {
+    return rhi::get_vertex_attribute_format(type);
+}
+
+static rhi::CullMode to_rhi_cull_mode(uint32_t cull_mode) {
+    switch (cull_mode) {
+        case 0:  return rhi::CullMode::CM_NONE;
+        case 1:  return rhi::CullMode::CM_FRONT;
+        case 2:  return rhi::CullMode::CM_BACK;
+        case 3:  return rhi::CullMode::CM_FRONT_AND_BACK;
+        default: return rhi::CullMode::CM_BACK;
+    }
 }
 
 void BasePipeline::create_vtx_input_state() {
@@ -319,13 +329,111 @@ void BasePipeline::create_pipeline_layout() {
     // _layout = std::make_shared<PipelineLayout>()
 }
 
-BasePipeline::BasePipeline(std::shared_ptr<Device> device,
-        std::shared_ptr<FgRenderPass> fg_render_pass, 
-        uint32_t subpass_idx,PipelineFeature feature) : Pipeline(device, feature) {
-    _desc_layout = std::make_shared<BaseDescriptorLayout>(device, _feature);
-    _desc_pool = std::make_shared<DescriptorPool>(device, _desc_layout, 500);
-    _layout = std::make_shared<PipelineLayout>(_device, _desc_layout);
-    create(fg_render_pass, subpass_idx, _layout);
+void BasePipeline::build_rhi_pipeline() {
+    auto ability = _feature.get_material_ability();
+    const bool use_textured_shader = ability.enable_texture || ability.enable_color;
+
+    std::string vert_path;
+    std::string frag_path;
+    if (_feature.is_custom_shader()) {
+        const auto& shader_desc = _feature.get_custom_shader_desc();
+        std::string shader_dir = shader_desc.compiled_shader_dir;
+        if (shader_dir.empty()) {
+            shader_dir = "shaders/spv/material/" + shader_desc.shader_key;
+        }
+        std::string variant_key = zr::utils::ShaderGenerator::compute_variant_key(_feature);
+        vert_path = shader_dir + "/" + shader_desc.shader_key + ".vert." + variant_key + ".spv";
+        frag_path = shader_dir + "/" + shader_desc.shader_key + ".frag." + variant_key + ".spv";
+    }
+    else {
+        const std::string vert_shader_name = use_textured_shader ? "textured.vert" : "untextured.vert";
+        const std::string frag_shader_name = use_textured_shader ? "textured.frag" : "untextured.frag";
+        vert_path = zr::utils::ShaderGenerator::get_shader_path(vert_shader_name, _feature);
+        frag_path = zr::utils::ShaderGenerator::get_shader_path(frag_shader_name, _feature);
+    }
+
+    // shader stages
+    {
+        auto spirv = zr::utils::FileHelper().load_content(vert_path.c_str());
+        rhi::ShaderModuleCreateInfo ci{};
+        ci.type = rhi::ShaderModuleType::SMT_VERTEX;
+        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
+        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.is_bin = true;
+        _ci.vertex_shader = rhi::rhi_instance->create_shader_module(ci);
+    }
+    {
+        auto spirv = zr::utils::FileHelper().load_content(frag_path.c_str());
+        rhi::ShaderModuleCreateInfo ci{};
+        ci.type = rhi::ShaderModuleType::SMT_FRAGMENT;
+        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
+        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.is_bin = true;
+        _ci.fragment_shader = rhi::rhi_instance->create_shader_module(ci);
+    }
+
+    // vertex input
+    _ci.vertex_bindings.clear();
+    _ci.vertex_attributes.clear();
+    auto attrs = _feature.get_attrs();
+    for (uint32_t i = 0; i < attrs.size(); i++) {
+        if (attrs[i].empty()) {
+            continue;
+        }
+        rhi::VertexBindingDesc binding{};
+        binding.binding = i;
+        binding.stride = attrs[i][0].stride;
+        binding.input_rate = rhi::VertexInputRate::VIR_VERTEX;
+        _ci.vertex_bindings.emplace_back(binding);
+
+        for (const auto& attr : attrs[i]) {
+            rhi::VertexAttributeDesc desc{};
+            desc.location = attr.location;
+            desc.binding = i;
+            desc.format = get_rhi_data_format(attr.type);
+            desc.offset = attr.offset;
+            _ci.vertex_attributes.emplace_back(desc);
+        }
+    }
+
+    // fixed states
+    _ci.topology = rhi::PrimitiveTopology::PT_TRIANGLE_LIST;
+    _ci.primitive_restart_enable = false;
+    _ci.polygon_mode = rhi::PolygonMode::PM_FILL;
+    _ci.cull_mode = to_rhi_cull_mode(ability.cull_mode);
+    _ci.front_face = rhi::FrontFace::FF_COUNTER_CLOCKWISE;
+    _ci.depth_clamp_enable = false;
+    _ci.line_width = 1.0f;
+    _ci.depth_test_enable = ability.enable_depth;
+    _ci.depth_write_enable = true;
+    _ci.depth_compare_op = rhi::CompareOp::CO_LESS;
+    _ci.sample_count = _feature.get_sample_count();
+
+    // color blend attachments
+    _ci.color_blend_attachments.clear();
+    bool blend_enable = ability.enable_transparent ? true : (ability.enable_blend != 0);
+    for (uint32_t i = 0; i < _feature.get_color_attachment_count(); i++) {
+        rhi::ColorBlendAttachmentState state{};
+        state.blend_enable = blend_enable;
+        state.src_color_factor = rhi::BlendFactor::BF_SRC_ALPHA;
+        state.dst_color_factor = rhi::BlendFactor::BF_ONE_MINUS_SRC_ALPHA;
+        state.color_blend_op = rhi::BlendOp::BO_ADD;
+        state.src_alpha_factor = rhi::BlendFactor::BF_ZERO;
+        state.dst_alpha_factor = rhi::BlendFactor::BF_ONE;
+        state.alpha_blend_op = rhi::BlendOp::BO_ADD;
+        state.color_write_mask = 0xF;
+        _ci.color_blend_attachments.emplace_back(state);
+    }
+
+    _ci.viewport = {0, 0, 0, 0};
+    _ci.descriptor_set_layout = _desc_layout->get_rhi_layout();
+    _rhi_pipeline = rhi::rhi_instance->create_graphics_pipeline(_ci);
+}
+
+BasePipeline::BasePipeline(std::shared_ptr<FgRenderPass> fg_render_pass,
+        uint32_t subpass_idx, PipelineFeature feature) : Pipeline(feature) {
+    _desc_layout = std::make_shared<BaseDescriptorLayout>(feature);
+    build_rhi_pipeline();
 }
 
 void Pipeline::bind(std::shared_ptr<CommandBuffer> cmd_buf) {
@@ -334,39 +442,50 @@ void Pipeline::bind(std::shared_ptr<CommandBuffer> cmd_buf) {
 
 PipelineLayout::PipelineLayout(std::shared_ptr<Device> device,
                                std::shared_ptr<DescriptorLayout> desc_set_layout) : _device(device){
-    VkDescriptorSetLayout vk_desc_set_layout = desc_set_layout->get();
-    VkPipelineLayoutCreateInfo pipeline_layout_ci{};
-    pipeline_layout_ci.flags = 0;
-    pipeline_layout_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipeline_layout_ci.pNext = nullptr;
-    pipeline_layout_ci.setLayoutCount = 1;
-    pipeline_layout_ci.pSetLayouts = &vk_desc_set_layout;
-    pipeline_layout_ci.pushConstantRangeCount = 0;
-    pipeline_layout_ci.pPushConstantRanges = nullptr;
+    // FIXME: legacy code, body omitted
+}
 
-    CALL_VK(vkCreatePipelineLayout(_device->get_device(), &pipeline_layout_ci, nullptr, &_vk_pipeline_layout));
+std::shared_ptr<DescriptorSet> Pipeline::get_available_desc_set() {
+    return std::make_shared<DescriptorSet>(_desc_layout->get_rhi_layout());
 }
 
 Pipeline::~Pipeline() {
-    vkDestroyPipelineCache(_device->get_device(), _vk_pipeline_cache, nullptr);
-    vkDestroyPipeline(_device->get_device(), _vk_pipeline, nullptr);
+    if (!_device) {
+        return;
+    }
+
+    if (_vk_pipeline_cache != VK_NULL_HANDLE) {
+        vkDestroyPipelineCache(_device->get_device(), _vk_pipeline_cache, nullptr);
+        _vk_pipeline_cache = VK_NULL_HANDLE;
+    }
+    if (_vk_pipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(_device->get_device(), _vk_pipeline, nullptr);
+        _vk_pipeline = VK_NULL_HANDLE;
+    }
 }
 
 PipelineLayout::~PipelineLayout() {
-    vkDestroyPipelineLayout(_device->get_device(), _vk_pipeline_layout, nullptr);
+    // FIXME: legacy code, body omitted
 }
 
 uint16_t LightInfo::get_val() {
-    uint16_t val = directional_light_count ;  // max for 5
-    val = val << 3 + point_light_count;      // max for 3
-    val = val << 2 + spot_light_count;       // max for 3
-    val = val << 2 + environment_light_count;// max for 1
+    // Pack the light counts into a stable key:
+    // directional: 3 bits, point: 2 bits, spot: 2 bits, environment: 1 bit.
+    uint16_t val = static_cast<uint16_t>(directional_light_count & 0x7u);
+    val = static_cast<uint16_t>((val << 2) | (point_light_count & 0x3u));
+    val = static_cast<uint16_t>((val << 2) | (spot_light_count & 0x3u));
+    val = static_cast<uint16_t>((val << 1) | (environment_light_count & 0x1u));
     return val;
 }
 
 uint64_t PipelineFeature::get_val() {
     uint64_t val = _light_info.get_val();
-    val = (val << 32) + _material_ability.get_val();
+    val = (val << 32) | static_cast<uint64_t>(_material_ability.get_val());
+    val = (val << 4) | (static_cast<uint64_t>(_sample_count) & 0xFull);
+    val = (val << 8) | (static_cast<uint64_t>(_color_attachment_count) & 0xFFull);
+    if (_custom_shader_desc.is_custom) {
+        val ^= _custom_shader_desc.layout_hash;
+    }
     return val;
 }
 
@@ -428,6 +547,27 @@ bool PipelineFeature::PipelineFeatureComp::operator()(const PipelineFeature &lhs
         return false;
     }
 
+    if (lhs._custom_shader_desc < rhs._custom_shader_desc) {
+        return true;
+    }
+    else if (rhs._custom_shader_desc < lhs._custom_shader_desc) {
+        return false;
+    }
+
+    if (lhs._sample_count < rhs._sample_count) {
+        return true;
+    }
+    else if (lhs._sample_count > rhs._sample_count) {
+        return false;
+    }
+
+    if (lhs._color_attachment_count < rhs._color_attachment_count) {
+        return true;
+    }
+    else if (lhs._color_attachment_count > rhs._color_attachment_count) {
+        return false;
+    }
+
     if (lhs.get_attrs() < rhs.get_attrs()) {
         return true;
     }
@@ -443,10 +583,16 @@ bool LightInfo::has_light() {
 }
 
 PipelineFeature::PipelineFeature(LightInfo light_info, std::shared_ptr<sg::Material> material,
-                std::vector<std::vector<sg::VertexAttribute>> vtx_attrs) :
-                            _light_info(light_info), _vtx_attrs(vtx_attrs){
+                std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
+                rhi::SampleCount sample_count, uint32_t color_attachment_count) :
+                            _light_info(light_info), _vtx_attrs(vtx_attrs),
+                            _sample_count(sample_count),
+                            _color_attachment_count(color_attachment_count){
     if (material) {
         _material_ability = material->get_ability();
+        if (material->is_custom()) {
+            _custom_shader_desc = material->get_shader_desc();
+        }
     }
 }
 

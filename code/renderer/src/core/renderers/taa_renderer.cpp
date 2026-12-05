@@ -50,7 +50,7 @@ glm::vec2 TaaRenderer::halton(uint8_t idx) {
 }
 
 CreatePipelineFunc TaaRenderer::get_pipeline_creator() {
-    CreatePipelineFunc cp = [](std::shared_ptr<Device> device, PipelineFeature feature,
+    CreatePipelineFunc cp = [](PipelineFeature feature,
                      std::shared_ptr<FgRenderPass> renderpass ,
                      uint16_t subpass_idx) ->std::shared_ptr<Pipeline> {
         
@@ -58,92 +58,103 @@ CreatePipelineFunc TaaRenderer::get_pipeline_creator() {
         shader_path_map.insert({"vert", "shaders/spv/quad.vert.spv"});
         shader_path_map.insert({"frag", "shaders/spv/taa.frag.spv"});
 
-        std::vector<DescriptorBindingInfo> binding_infos;
+        std::vector<rhi::DescriptorBindingInfo> binding_infos;
 
-        DescriptorBindingInfo binding_info_color_sample{};
+        rhi::DescriptorBindingInfo binding_info_color_sample{};
         binding_info_color_sample.binding_idx = 0;
         binding_info_color_sample.desc_count = 1;
-        binding_info_color_sample.desc_type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding_info_color_sample.shader_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        binding_info_color_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
+        binding_info_color_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_color_sample);
 
-        DescriptorBindingInfo binding_info_depth_sample{};
+        rhi::DescriptorBindingInfo binding_info_depth_sample{};
         binding_info_depth_sample.binding_idx = 1;
         binding_info_depth_sample.desc_count = 1;
-        binding_info_depth_sample.desc_type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding_info_depth_sample.shader_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        binding_info_depth_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
+        binding_info_depth_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_depth_sample);    
 
-        DescriptorBindingInfo binding_info_history_sample{};
+        rhi::DescriptorBindingInfo binding_info_history_sample{};
         binding_info_history_sample.binding_idx = 2;
         binding_info_history_sample.desc_count = 1;
-        binding_info_history_sample.desc_type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding_info_history_sample.shader_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        binding_info_history_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
+        binding_info_history_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_history_sample);  
 
-        DescriptorBindingInfo binding_info_taa_info_uniform{};
+        rhi::DescriptorBindingInfo binding_info_taa_info_uniform{};
         binding_info_taa_info_uniform.binding_idx = 3;
         binding_info_taa_info_uniform.desc_count = 1;
-        binding_info_taa_info_uniform.desc_type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        binding_info_taa_info_uniform.shader_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        binding_info_taa_info_uniform.desc_type = rhi::DescriptorType::DT_UNIFORM_BUFFER;
+        binding_info_taa_info_uniform.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_taa_info_uniform);
 
-        DescriptorBindingInfo binding_info_velocity_sample{};
+        rhi::DescriptorBindingInfo binding_info_velocity_sample{};
         binding_info_velocity_sample.binding_idx = 4;
         binding_info_velocity_sample.desc_count = 1;
-        binding_info_velocity_sample.desc_type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding_info_velocity_sample.shader_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        binding_info_velocity_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
+        binding_info_velocity_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_velocity_sample);  
 
-        return std::make_shared<QuadPipeline>(device, renderpass, subpass_idx, feature, shader_path_map, binding_infos);
+        return std::make_shared<QuadPipeline>(renderpass, subpass_idx, feature, shader_path_map, binding_infos);
     };
 
 
     return cp;                 
 }
 
-void TaaRenderer::prepare_desc(FgRenderPass* render_pass, std::shared_ptr<Device> device) {
+void TaaRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& res) {
     if (!_desc_set) {
-        _pipeline = _pipeline_mgr->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
-                                    std::vector<std::vector<sg::VertexAttribute>>());
-        _desc_set = _pipeline->get_desc_pool()->get_available_desc_sets(1)[0];
+        _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
+                                    std::vector<std::vector<sg::VertexAttribute>>(),
+                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
+                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
+        _desc_set = _pipeline->get_available_desc_set();
     }
 
     if (!_taa_info_uniform_buf) {
-        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(3, device, sizeof(TaaInfo));
+        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(3, sizeof(TaaInfo));
     }
 
+    if (!_sampler) {
+        _sampler = rhi::rhi_instance->create_sample_state({});
+    }
+    auto sampler = _sampler;
+    if (res.input_textures.size() > 0) {
+        _desc_set->update_desc_set_texture(sampler, res.input_textures[0], 0);
+    }
 
-
-    auto view = render_pass->get_input_views()[0];
-    std::shared_ptr<Sampler> sampler = std::make_shared<Sampler>(device);
-    _desc_set->update_desc_set_texture(sampler, view, 0);
-
-    // auto depth_view = render_pass->get_input_views()[1];
+    // auto depth_view = res.input_textures.size() > 1 ? res.input_textures[1] : nullptr;
     // _desc_set->update_desc_set_texture(sampler, depth_view, 1);
 
+    auto view = res.input_textures.size() > 0 ? res.input_textures[0] : nullptr;
     auto history = _history_img_view ? _history_img_view : view;
     // history = view;
-    _desc_set->update_desc_set_texture(sampler, history, 2);
+    if (history) {
+        _desc_set->update_desc_set_texture(sampler, history, 2);
+    }
 
-    auto velocity_view = render_pass->get_input_views()[1];
-    _desc_set->update_desc_set_texture(sampler, velocity_view, 4);
+    if (res.input_textures.size() > 1) {
+        _desc_set->update_desc_set_texture(sampler, res.input_textures[1], 4);
+    }
 
     _taa_info.alpha = 0.05f;
 
     update_weights();
-    // cache for next frame
-    _history_img_view = render_pass->get_color_output_views()[0];
+    auto color_outputs = render_pass->get_color_output_textures();
+    if (color_outputs.size() > 0) {
+        _history_img_view = color_outputs[0];
+    }
 
     reset_viewport(render_pass);
 }
 
-void TaaRenderer::render_scene(sg::Scene* scene, std::shared_ptr<CommandBuffer> cmd_buf) {
+void TaaRenderer::render_scene(sg::Scene* scene,
+            const PassResources& res) {
     update_reproject_mat(scene);
     _taa_info_uniform_buf->update((const uint8_t*)(&_taa_info), sizeof(TaaInfo));
     _desc_set->update_desc_set_buffer({_taa_info_uniform_buf});
 
-    QuadRenderer::render_scene(scene, cmd_buf);
+    QuadRenderer::render_scene(scene, res);
 
     if (_is_first_frame) {
         _is_first_frame = false;

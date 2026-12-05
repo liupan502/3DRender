@@ -1,0 +1,16 @@
+{
+    "name": "custom_lit",
+    "shaderMode": "custom",
+    "lit": true,
+    "vertexShader": "materials/custom_lit.vert",
+    "fragmentShader": "materials/custom_lit.frag",
+    "shaderKey": "custom_lit",
+    "compiledShaderDir": "shaders/spv/material/custom_lit",
+    "isEnvironmentEnabled": true,
+    "pbrParams": [0.0, 0.5, 1.5, 0.0, 0.0],
+    "params": [
+        { "name": "tint", "type": "vec3", "value": [1.0, 0.85, 0.7] },
+        { "name": "metallic_scale", "type": "float", "value": [1.0] },
+        { "name": "roughness_scale", "type": "float", "value": [1.0] }
+    ]
+}

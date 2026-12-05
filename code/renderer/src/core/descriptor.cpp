@@ -5,6 +5,7 @@
 
 #include <core/core.h>
 
+#include <algorithm>
 #include <scenegraph/components/material.h>
 #include <scenegraph/components/skin.h>
 #include <scenegraph/components/texture.h>
@@ -14,7 +15,7 @@ using namespace zr::core;
 
 extern const unsigned int MAX_UNIFORM_BUFFER_OBJECT_COUNT;
 
-DescriptorPool::~DescriptorPool() {
+/*DescriptorPool::~DescriptorPool() {
     vkDestroyDescriptorPool(_device->get_device(), _vk_desc_pool, nullptr);
 }
 
@@ -27,50 +28,38 @@ std::vector<VkDescriptorSet> DescriptorPool::create_vk_desc_sets(uint32_t set_co
     alloc_info.pSetLayouts = vk_desc_layouts.data();
     alloc_info.descriptorSetCount = set_count;
     alloc_info.descriptorPool = _vk_desc_pool;
-    /*VkResult ret = vkAllocateDescriptorSets(_device->get_device(), &alloc_info, sets.data());
-    if (ret != VK_SUCCESS) {
-        int a = 0;
-    }*/
+    
     CALL_VK(vkAllocateDescriptorSets(_device->get_device(), &alloc_info, sets.data()));
 
     return sets;
-}
+}*/
 
-DescriptorLayout::~DescriptorLayout()  {
+/*DescriptorLayout::~DescriptorLayout() {
     vkDestroyDescriptorSetLayout(_device->get_device(), _vk_desc_set_layout, nullptr);
-}
+}*/
 
-void DescriptorLayout::add_binding(uint32_t binding_idx, VkDescriptorType desc_type,
-                                   uint32_t desc_count, VkShaderStageFlags stage_flags) {
-    if (_is_created) {
-        return;
-    }
-    VkDescriptorSetLayoutBinding binding;
-    binding.binding = binding_idx;
-    binding.descriptorType = desc_type;
-    binding.descriptorCount = desc_count;
-    binding.stageFlags = stage_flags;
-    binding.pImmutableSamplers = nullptr;
-
-    _bindings.push_back(binding);
+void DescriptorLayout::add_binding(uint32_t binding_idx, rhi::DescriptorType desc_type,
+                                   uint32_t desc_count, rhi::ShaderStageType stage_flags) {
+    
+    _binding_infos.emplace_back(rhi::DescriptorBindingInfo({binding_idx, stage_flags, desc_type,  desc_count}));
 }
 
 void DescriptorLayout::add_vertex_uniform_binding(uint32_t binding, uint32_t desc_count) {
-    add_binding(binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                desc_count, VK_SHADER_STAGE_VERTEX_BIT);
+    add_binding(binding, rhi::DescriptorType::DT_UNIFORM_BUFFER,
+                desc_count, rhi::ShaderStageType::SST_VERTEX);
 }
 
 void DescriptorLayout::add_fragment_uniform_binding(uint32_t binding, uint32_t desc_count) {
-    add_binding(binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                desc_count, VK_SHADER_STAGE_FRAGMENT_BIT);
+    add_binding(binding, rhi::DescriptorType::DT_UNIFORM_BUFFER,
+                desc_count, rhi::ShaderStageType::SST_FRAGMENT);
 }
 
 void DescriptorLayout::add_fragment_image_sampler_binding(uint32_t binding, uint32_t desc_count) {
-    add_binding(binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                desc_count, VK_SHADER_STAGE_FRAGMENT_BIT);
+    add_binding(binding, rhi::DescriptorType::DT_SAMPLER_2D,
+                desc_count, rhi::ShaderStageType::SST_FRAGMENT);
 }
 
-std::map<VkDescriptorType, uint32_t> DescriptorLayout::get_types() const {
+/*std::map<VkDescriptorType, uint32_t> DescriptorLayout::get_types() const {
     std::map<VkDescriptorType, uint32_t> ret;
     for (auto binding : _bindings) {
         if (ret.find(binding.descriptorType) == ret.end()) {
@@ -79,75 +68,53 @@ std::map<VkDescriptorType, uint32_t> DescriptorLayout::get_types() const {
         ret[binding.descriptorType] += binding.descriptorCount;
     }
     return ret;
-}
+}*/
 
-DescriptorLayout::DescriptorLayout(std::shared_ptr<Device> device, PipelineFeature feature) : _device(device)
+DescriptorLayout::DescriptorLayout(PipelineFeature feature)
 {
 
 }
 
-DescriptorLayout::DescriptorLayout(std::shared_ptr<Device>  device) : _device(device){
+DescriptorLayout::DescriptorLayout(){
     // create_layout();
 }
 
-DescriptorLayout::DescriptorLayout(std::shared_ptr<Device> device,
-           const std::vector<DescriptorBindingInfo>& binding_infos) : _device(device){
-    for (uint16_t i = 0; i < binding_infos.size(); i++) {
-        auto& info = binding_infos[i];
-        add_binding(info.binding_idx, info.desc_type,
-                    info.desc_count, info.shader_stage);
-    }
-
-    if (_is_created) {
-        return;
-    }
-
-    VkDescriptorSetLayoutCreateInfo ci{};
-    ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    ci.bindingCount = _bindings.size();
-    ci.pBindings = _bindings.data();
-
-    CALL_VK(vkCreateDescriptorSetLayout(_device->get_device(), &ci, nullptr, &_vk_desc_set_layout));
-    _is_created = true;
+DescriptorLayout::DescriptorLayout(const std::vector<rhi::DescriptorBindingInfo>& binding_infos) {
+    _binding_infos = binding_infos;
+    _rhi_layout = rhi::rhi_instance->create_descriptor_set_layout({ _binding_infos });
 }
 
 void DescriptorLayout::init_bindings(PipelineFeature feature) {
 
 }
 
-void DescriptorLayout::add_push_constant_range(uint32_t size, uint32_t offset,
+/*void DescriptorLayout::add_push_constant_range(uint32_t size, uint32_t offset,
                                                VkShaderStageFlagBits stage) {
     VkPushConstantRange range {};
     range.stageFlags = stage;
     range.offset = offset;
     range.size = size;
     _push_constant_ranges.emplace_back(range);
-}
+}*/
 
 void DescriptorLayout::init_push_constants(PipelineFeature feature) {
 
 }
 
 void DescriptorLayout::create_layout(PipelineFeature feature) {
-    if (_is_created) {
-        return;
-    }
+    
     init_bindings(feature);
-    VkDescriptorSetLayoutCreateInfo ci{};
-    ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    ci.bindingCount = _bindings.size();
-    ci.pBindings = _bindings.data();
-
-    CALL_VK(vkCreateDescriptorSetLayout(_device->get_device(), &ci, nullptr, &_vk_desc_set_layout));
-    _is_created = true;
+    
+    rhi::DescriptorSetLayoutCreateInfo ci;
+    ci.binding_infos = _binding_infos;
+    _rhi_layout = rhi::rhi_instance->create_descriptor_set_layout(ci);
 }
 
-BaseDescriptorLayout::BaseDescriptorLayout(std::shared_ptr<Device> device) : DescriptorLayout(device){
+BaseDescriptorLayout::BaseDescriptorLayout(){
     create_layout(PipelineFeature(LightInfo{}, std::shared_ptr<sg::Material>(nullptr), std::vector<std::vector<sg::VertexAttribute>>()));
 }
 
-BaseDescriptorLayout::BaseDescriptorLayout(std::shared_ptr<Device> device,
-                                           PipelineFeature feature) : DescriptorLayout(device, feature){
+BaseDescriptorLayout::BaseDescriptorLayout(PipelineFeature feature) : DescriptorLayout(feature){
     create_layout(feature);
 }
 
@@ -157,12 +124,22 @@ void BaseDescriptorLayout::init_bindings(PipelineFeature feature) {
     add_fragment_image_sampler_binding(10, 1);
     add_fragment_uniform_binding(18, 1);
 
+    if (feature.is_custom_shader()) {
+        const auto& shader_desc = feature.get_custom_shader_desc();
+        if (shader_desc.param_block_size > 0) {
+            add_fragment_uniform_binding(20, 1);
+        }
+        for (const auto& texture : shader_desc.textures) {
+            add_fragment_image_sampler_binding(texture.binding, 1);
+        }
+    }
+
     try_enable_light(feature);
     try_enable_skin(feature);
 }
 
 void BaseDescriptorLayout::init_push_constants(PipelineFeature feature) {
-    uint32_t size = 0;
+    /*uint32_t size = 0;
     LightInfo light_info = feature.get_light_info();
     if (!light_info.has_light() || !feature.get_material_ability().enable_light) {
         return;
@@ -179,12 +156,32 @@ void BaseDescriptorLayout::init_push_constants(PipelineFeature feature) {
         return;
     }
 
-    add_push_constant_range(size, 0, VK_SHADER_STAGE_VERTEX_BIT);
+    add_push_constant_range(size, 0, VK_SHADER_STAGE_VERTEX_BIT);*/
 }
 
 void BaseDescriptorLayout::try_enable_light(PipelineFeature feature) {
     LightInfo light_info = feature.get_light_info();
     if (!feature.get_material_ability().enable_light && !feature.get_light_info().has_light()) {
+        return;
+    }
+
+    if (feature.is_custom_shader()) {
+        if (!feature.get_custom_shader_desc().lit) {
+            return;
+        }
+
+        add_fragment_uniform_binding(14, 1);
+        add_fragment_uniform_binding(19, 1);
+        add_fragment_uniform_binding(13, kMaxDirectionalLights);
+        add_fragment_uniform_binding(12, 1);
+        add_fragment_uniform_binding(11, 1);
+
+        if (light_info.environment_light_count > 0 &&
+                feature.get_material_ability().enable_environment) {
+            add_fragment_image_sampler_binding(15, 1);
+            add_fragment_image_sampler_binding(16, 1);
+            add_fragment_uniform_binding(17, 1);
+        }
         return;
     }
 
@@ -222,7 +219,7 @@ void BaseDescriptorLayout::try_enable_skin(PipelineFeature feature) {
     add_vertex_uniform_binding(2, 1);
 }
 
-void DescriptorPool::create_pool(uint32_t desc_count) {
+/*void DescriptorPool::create_pool(uint32_t desc_count) {
     std::vector<VkDescriptorPoolSize> pool_sizes;
     std::map<VkDescriptorType, uint32_t> types = _layout->get_types();
     for (auto it = types.begin(); it != types.end(); it++) {
@@ -253,11 +250,11 @@ DescriptorPool::DescriptorPool(std::shared_ptr<Device> device,
 DescriptorPool::DescriptorPool(std::shared_ptr<Device> device, std::shared_ptr<DescriptorLayout> layout, uint32_t desc_count) :
     _device(device), _layout(layout){
     create_pool(desc_count);
-}
+}*/
 
 void DescriptorSet::update_desc_set_buffer(std::vector<std::shared_ptr<UniformBuffer>> buffers, uint32_t desc_count, uint32_t dst_arr_ele) {
     
-    if (buffers.size() == 0) {
+    /*if (buffers.size() == 0) {
         return;
     }
 
@@ -284,7 +281,13 @@ void DescriptorSet::update_desc_set_buffer(std::vector<std::shared_ptr<UniformBu
                 .pBufferInfo = (_buffer_infos.data() + idx),
                 .pTexelBufferView = nullptr,
     };
-    _write_desc_sets.emplace_back(desc_write_set);
+    _write_desc_sets.emplace_back(desc_write_set);*/
+
+    uint32_t write_count = std::min(desc_count, static_cast<uint32_t>(buffers.size()));
+    for (uint32_t i = 0; i < write_count; i++) {
+        rhi::rhi_instance->update_desc_buffer(_rhi_desc_set, buffers[i]->get(), buffers[i]->get_binding_idx(),
+            dst_arr_ele + i, 0, buffers[i]->get_data_size());
+    }
 }
 
 /*void DescriptorSet::update_desc_set_buffer(std::vector<std::shared_ptr<Buffer>> buffers,
@@ -320,14 +323,14 @@ void DescriptorSet::update_desc_set_buffer(std::vector<std::shared_ptr<UniformBu
 
 void DescriptorSet::update_desc_set_texture(std::shared_ptr<sg::Texture> texture,
                                              uint32_t binding_idx) {
-    auto sampler = texture->get_sampler();
-    auto image_view = texture->get_image_view();
+    auto sampler = texture->get_rhi_sampler();
+    auto image_view = texture->get_rhi_texture();
     update_desc_set_texture(sampler, image_view, binding_idx);
 }
 
-void DescriptorSet::update_desc_set_texture(std::shared_ptr<Sampler> sampler, std::shared_ptr<ImageView> image_view, 
+void DescriptorSet::update_desc_set_texture(rhi::SampleStateRef sampler, rhi::TextureRef image_view, 
                                 uint32_t binding_idx) {
-    for (uint32_t i = 0; i < 1; i++) {
+    /*for (uint32_t i = 0; i < 1; i++) {
         _samplers[_img_current_idx] = sampler;
         VkDescriptorImageInfo& img_info = _img_infos[_img_current_idx++]; 
         
@@ -348,10 +351,12 @@ void DescriptorSet::update_desc_set_texture(std::shared_ptr<Sampler> sampler, st
         desc_write_set.pTexelBufferView = nullptr;
         
         _write_desc_sets.emplace_back(desc_write_set);
-    }
+    }*/
+
+    rhi::rhi_instance->update_desc_texture(_rhi_desc_set, sampler, image_view, binding_idx);
 }
 
-void DescriptorSet::update_desc_set_input_attachment(std::shared_ptr<ImageView> img_view, uint32_t binding_idx) {
+/*void DescriptorSet::update_desc_set_input_attachment(std::shared_ptr<ImageView> img_view, uint32_t binding_idx) {
     VkDescriptorImageInfo& img_info = _img_infos[_img_current_idx++]; 
         
     img_info.sampler = VK_NULL_HANDLE;
@@ -372,9 +377,9 @@ void DescriptorSet::update_desc_set_input_attachment(std::shared_ptr<ImageView> 
     
     _write_desc_sets.emplace_back(desc_write_set);
     // vkUpdateDescriptorSets(_device->get_device(), 1, &desc_write_set, 0, nullptr);
-}
+}*/
 
-void DescriptorSet::bind(std::shared_ptr<CommandBuffer> cmd_buf,
+/*void DescriptorSet::bind(std::shared_ptr<CommandBuffer> cmd_buf,
                          std::shared_ptr<PipelineLayout> pipeline_layout) {
     if (_write_desc_sets.size() > 0) {
         vkUpdateDescriptorSets(_device->get_device(), _write_desc_sets.size(), _write_desc_sets.data(), 0, nullptr);
@@ -388,11 +393,11 @@ void DescriptorSet::bind(std::shared_ptr<CommandBuffer> cmd_buf,
                             nullptr);
 }
 
-DescriptorSet::~DescriptorSet() {
+DescriptorSet::~DescriptorSet() { 
 
-}
+}*/
 
-std::vector<std::shared_ptr<DescriptorSet>> DescriptorPool::get_available_desc_sets(
+/*std::vector<std::shared_ptr<DescriptorSet>> DescriptorPool::get_available_desc_sets(
         uint32_t count) {
     std::vector<std::shared_ptr<DescriptorSet>> ret;
     for (auto desc_set : _desc_sets) {
@@ -406,5 +411,5 @@ std::vector<std::shared_ptr<DescriptorSet>> DescriptorPool::get_available_desc_s
         }
     }
     return ret;
-}
+}*/
 

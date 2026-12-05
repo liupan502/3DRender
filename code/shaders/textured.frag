@@ -55,6 +55,7 @@ layout(location = 9) in vec4 vertex_color;
 layout(binding = 18) uniform FragmentUniformBuffer {
     vec4 emissive_color;
     vec4 jitter_info;
+    vec4 base_color_factor;
 } frag_uni_buf;
 
 vec4 add_emissive(vec4 color) {
@@ -70,6 +71,7 @@ void main() {
    #else
    uFragColor = texture(tex_sampler, frag_tex_coord);
    #endif
+   uFragColor *= frag_uni_buf.base_color_factor;
    velocity_color = vec4(0.0f, 0.0, 0.0, 1.0);
    velocity_color.xy = (pre_pdc_pos - current_pdc_pos).xy;
    if (frag_uni_buf.jitter_info.x < 0.0001) {

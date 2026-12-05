@@ -23,6 +23,8 @@
 #include <iostream>
 #include <fstream>
 #include <functional>
+#include <algorithm>
+#include <cctype>
 
 using namespace zr::sg;
 
@@ -31,8 +33,20 @@ GltfNode::GltfNode(const std::string& path, const std::string& material_file_pat
     _gltf_path=path;
     _base_dir = utils::FileHelper().get_dir_name_from_path(path);
     _is_valid = parse_gltf(path);
-    if (material_file_path.length() > 0) {
-        apply_external_material(material_file_path);
+    if (_is_valid) {
+        if (!material_file_path.empty()) {
+            std::string full_material_path = _base_dir + material_file_path;
+            if (utils::FileHelper::is_directory(full_material_path)) {
+                apply_material_directory(material_file_path);
+            } else {
+                apply_external_material(material_file_path);
+            }
+        } else {
+            std::string default_material_dir = _base_dir + "materials";
+            if (utils::FileHelper::is_directory(default_material_dir)) {
+                apply_material_directory("materials");
+            }
+        }
     }
     _tex_map.clear();
 }
@@ -46,21 +60,140 @@ bool GltfNode::apply_external_material(const std::string& material_path) {
     if (!jr.parse(content, root)) {
         return false;
     }
-    _material_path=material_path;
-    auto mats = root["mats"];
-    for (uint16_t i = 0; i < mats.size(); i++) {
-        auto json_mat = mats[i];
-        std::string node_name = json_mat["name"].asString().c_str();
-        auto node = find_node(node_name);
-        if (!node) {
-            continue;
+    _material_path = material_path;
+
+    if (root.isObject() && root.isMember("mats") && root["mats"].isArray()) {
+        bool ok = true;
+        auto mats = root["mats"];
+        for (Json::ArrayIndex i = 0; i < mats.size(); i++) {
+            Json::Value json_mat = mats[i];
+            ok = apply_material_entry(json_mat, ss.str()) && ok;
         }
-        auto mat = node->get_component<sg::Material>();
-        mat->loadjson(json_mat);
+        return ok;
     }
+
+    if (root.isObject()) {
+        return apply_material_entry(root, ss.str());
+    }
+
+    return false;
+}
+
+bool GltfNode::apply_material_entry(Json::Value& json_mat, const std::string& source) {
+    std::string node_name = json_mat.get("name", "").asString();
+    if (node_name.empty()) {
+        std::vector<std::shared_ptr<sg::Node>> nodes;
+        fetch_nodes(nodes);
+        bool applied = false;
+        for (auto& node : nodes) {
+            if (!node->is_renderable()) {
+                continue;
+            }
+            auto mat = node->get_component<sg::Material>();
+            if (!mat) {
+                mat = node->add_component<sg::Material>();
+            }
+            mat->loadjson(json_mat);
+            applied = true;
+        }
+        if (!applied) {
+            std::cerr << "material has no name and no renderable node: "
+                      << source << std::endl;
+        }
+        return applied;
+    }
+
+    auto node = find_node(node_name);
+    if (!node) {
+        std::cerr << "material node not found: " << node_name
+                  << " in " << source << std::endl;
+        return false;
+    }
+
+    auto mat = node->get_component<sg::Material>();
+    if (!mat) {
+        mat = node->add_component<sg::Material>();
+    }
+    mat->loadjson(json_mat);
     return true;
 }
+
+bool GltfNode::apply_material_directory(const std::string& material_dir) {
+    _material_path = material_dir;
+    auto files = utils::FileHelper::list_files(_base_dir + material_dir);
+    bool ok = true;
+    uint32_t applied = 0;
+    for (auto& name : files) {
+        if (name.size() < 4 || name.compare(name.size() - 4, 4, ".mat") != 0) {
+            continue;
+        }
+        std::string material_path = material_dir + "/" + name;
+        ok = apply_external_material(material_path) && ok;
+        applied++;
+    }
+    _material_path = material_dir;
+    std::cout << "applied " << applied << " material files from "
+              << _base_dir << material_dir << std::endl;
+    return ok;
+}
 bool GltfNode::save_external_material() {
+    if(_material_path.empty()){
+        _material_path=get_name()+".mat";
+    }
+
+    bool save_to_directory = utils::FileHelper::is_directory(_base_dir + _material_path);
+    if (!save_to_directory) {
+        std::string lower_path = _material_path;
+        std::transform(lower_path.begin(), lower_path.end(), lower_path.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        save_to_directory = lower_path.size() < 4 ||
+                            lower_path.compare(lower_path.size() - 4, 4, ".mat") != 0;
+    }
+
+    if (save_to_directory) {
+        utils::FileHelper::create_directory(_base_dir + _material_path);
+        bool ok = true;
+        std::function<void(std::shared_ptr<Node>)> save_mat =
+            [&](std::shared_ptr<Node> node) {
+                auto node_m = node->get_component<sg::Material>();
+                if (node_m) {
+                    Json::Value mat = node_m->tojson();
+                    mat["name"] = node->get_name();
+
+                    std::string file_name = node->get_name();
+                    for (char& c : file_name) {
+                        if (c == '/' || c == '\\' || c == ':' || c == '*' ||
+                            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+                            c = '_';
+                        }
+                    }
+                    if (file_name.empty()) {
+                        file_name = "material";
+                    }
+
+                    std::stringstream ss;
+                    ss << utils::FileHelper::assert_base_dir
+                       << _base_dir << _material_path << "/" << file_name << ".mat";
+                    Json::StreamWriterBuilder writer;
+                    std::string jsonString = Json::writeString(writer, mat);
+                    std::ofstream outputFile(ss.str());
+                    if (outputFile.is_open()) {
+                        outputFile << jsonString;
+                        outputFile.close();
+                    } else {
+                        ok = false;
+                    }
+                }
+                for (auto sub_node : node->children()) {
+                    save_mat(sub_node);
+                }
+            };
+        for (auto node : children()) {
+            save_mat(node);
+        }
+        return ok;
+    }
+
     Json::Value root(Json::objectValue); // 创建一个空的 JSON 对象
     Json::Value mats(Json::arrayValue); // 创建一个空的 JSON 数组
     std::function<void(std::shared_ptr<Node>,Json::Value&)> pass_mat=[&](std::shared_ptr<Node> node,Json::Value& mats_t){
@@ -84,9 +217,6 @@ bool GltfNode::save_external_material() {
     // 输出生成的 JSON 字符串
     Json::StreamWriterBuilder writer;
     std::string jsonString = Json::writeString(writer, root);
-    if(_material_path.empty()){
-        _material_path=get_name()+".mat";
-    }
     std::stringstream ss;
     ss << utils::FileHelper().assert_base_dir<<_base_dir << _material_path;
     //std::cout << ss.str()<< std::endl;
@@ -108,35 +238,35 @@ GltfNode::~GltfNode() {
 }
 
 bool GltfNode::parse_attribute(const cgltf_attribute& attribute, std::shared_ptr<Mesh> sg_mesh) {
-    VertexAttributeType sg_attri_type;
+    rhi::VertexAttribute sg_attri_type;
     switch(attribute.type) {
         case cgltf_attribute_type_position:
-            sg_attri_type = VERTEX_ATTRI_POS;
+            sg_attri_type = rhi::VertexAttribute::Position;
             break;
         case cgltf_attribute_type_normal:
-            sg_attri_type = VERTEX_ATTRI_NORMAL;
+            sg_attri_type = rhi::VertexAttribute::Normal;
             break;
         case cgltf_attribute_type_texcoord:
-            sg_attri_type = VERTEX_ATTRI_UV;
+            sg_attri_type = rhi::VertexAttribute::UV;
             break;
         case cgltf_attribute_type_joints:
             if (attribute.data->component_type == cgltf_component_type_r_8u) {
-                sg_attri_type = VERTEX_ATTRI_JOINT_8;
+                sg_attri_type = rhi::VertexAttribute::Joint8;
             }
             else {
-                sg_attri_type = VERTEX_ATTRI_JOINT_16;
+                sg_attri_type = rhi::VertexAttribute::Joint16;
             }
             break;
         case cgltf_attribute_type_weights:
-            sg_attri_type = VERTEX_ATTRI_WEIGHT;
+            sg_attri_type = rhi::VertexAttribute::Weight;
             break;
         default:
-            sg_attri_type = VERTEX_ATTRI_NONE;
+            sg_attri_type = rhi::VertexAttribute::None;
             break;
     }
 
     // unsupport attribute
-    if (sg_attri_type == VERTEX_ATTRI_NONE) {
+    if (sg_attri_type == rhi::VertexAttribute::None) {
         return true;
     }
     if (_buf_view_idx_map.find(attribute.data->buffer_view) == _buf_view_idx_map.end()) {
@@ -240,7 +370,7 @@ void GltfNode::add_vtx_bufs(std::shared_ptr<StaticMesh> sg_mesh) {
                 _vertex_attrs[i][j].offset = 0;
                 _vertex_attrs.emplace_back(std::vector<VertexAttribute>(1, _vertex_attrs[i][j]));
 
-                if (_vertex_attrs[i][j].type == VERTEX_ATTRI_WEIGHT) {
+                if (_vertex_attrs[i][j].type == rhi::VertexAttribute::Weight) {
                     float* tmp_ptr = (float*)(mesh_buf.ptr);
                     float a = tmp_ptr[0] + 0.5;
                 }
@@ -314,7 +444,11 @@ bool GltfNode::try_parse_skins() {
         for (uint32_t j = 0; j < _skin_nodes_arr[i].size(); j++) {
             std::shared_ptr<sg::Skin> sg_skin = _skin_nodes_arr[i][j]->add_component<sg::Skin>();
             parse_skin(skin, sg_skin);
-            _skin_nodes_arr[i][j]->get_component<Material>()->set_skin_enabled(true);
+            auto mat = _skin_nodes_arr[i][j]->get_component<Material>();
+            if (!mat) {
+                mat = _skin_nodes_arr[i][j]->add_component<Material>();
+            }
+            mat->set_skin_enabled(true);
         }
     }
 
@@ -327,11 +461,17 @@ bool GltfNode::try_parse_weight(const cgltf_node *gltf_node, std::shared_ptr<Nod
 
 bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shared_ptr<Node> sg_node) {
     if (!gltf_material) {
+        auto sg_material = sg_node->add_component<Material>();
+        sg_material->set_light_enabled(true);
         return true;
     }
 
     std::shared_ptr<Material> sg_material = sg_node->add_component<Material>();
     sg_material->set_light_enabled(!gltf_material->unlit);
+
+    const cgltf_float* base_color_factor = gltf_material->pbr_metallic_roughness.base_color_factor;
+    sg_material->set_base_color_factor(glm::vec4(base_color_factor[0], base_color_factor[1],
+                                                 base_color_factor[2], base_color_factor[3]));
 
     cgltf_texture* gltf_tex = gltf_material->pbr_metallic_roughness.base_color_texture.texture;
     if (!gltf_tex) {
@@ -433,9 +573,12 @@ void GltfNode::try_parse_animations(const cgltf_node* node, std::shared_ptr<sg::
         if (channels[i].size() == 0) {
             continue;
         }
-        const std::string& animation_name = _gltf_data->animations[i].name;
+        std::string animation_name = "";
+        if (_gltf_data->animations[i].name != nullptr) {
+            animation_name = _gltf_data->animations[i].name;
+        }
         auto animation = std::make_shared<Animation>(animation_name);
-        animation_mgr->add_animation(animation_name, animation);
+        animation_mgr->add_animation(i, animation);
         for (uint32_t j = 0; j < channels[i].size(); j++) {
             const cgltf_animation_channel  channel = channels[i][j];
             std::shared_ptr<AnimationChannel> sg_channel = std::make_shared<AnimationChannel>();

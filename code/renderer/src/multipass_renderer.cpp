@@ -10,6 +10,9 @@
 #include <core/renderers/sky_renderer.h>
 #include <core/pipeline_manager.h>
 #include <core/command_buffer.h>
+#include <rhi/rhi.h>
+#include <rhi/rhi_resource.h>
+#include <rhi/vulkan/vulkan_rhi.h>
 #include <memory>
 #include <sstream>
 #include <utils/log.h>
@@ -20,10 +23,12 @@ using namespace zr;
 #ifdef PLATFORM_ANDROID
 
 bool MultiPassRenderer::init(AAssetManager* asset_mgr, ANativeWindow* window,
-                    VkSampleCountFlagBits sample_count, VkFormat swapchain_fmt) {
+        rhi::SampleCount sample_count, VkFormat swapchain_fmt) {
     LOGD("renderer init start");
-    _context = std::make_shared<RenderContext>();
-    _context->init(asset_mgr, window, swapchain_fmt);
+    (void)asset_mgr;
+    (void)swapchain_fmt;
+    rhi::init(window);
+    _context = static_cast<rhi::VulkanRHI*>(rhi::rhi_instance)->get_context();
     LOGD("context init success");
     
     return init_internel(sample_count);
@@ -31,9 +36,10 @@ bool MultiPassRenderer::init(AAssetManager* asset_mgr, ANativeWindow* window,
 
 #elif  PLATFORM_GLFW
 bool  MultiPassRenderer::init(GLFWwindow* window, 
-            VkSampleCountFlagBits sample_count, VkFormat swapchain_fmt) {
-    _context = std::make_shared<RenderContext>();
-    _context->init(window, swapchain_fmt);
+            rhi::SampleCount sample_count, VkFormat swapchain_fmt) {
+    (void)swapchain_fmt;
+    rhi::init(window);
+    _context = static_cast<rhi::VulkanRHI*>(rhi::rhi_instance)->get_context();
     return init_internel(sample_count);
 } 
 #endif
@@ -50,24 +56,27 @@ MultiPassRenderer::~MultiPassRenderer() {
 
 }
 
-bool MultiPassRenderer::init_internel(VkSampleCountFlagBits sample_count) {
+bool MultiPassRenderer::init_internel(rhi::SampleCount sample_count) {
     _sample_count = sample_count;
     _fg = std::make_shared<core::FrameGraph>();
     // add_transmittance_pass();
     // add_sky_view_pass();
     add_main_pass();
-    add_taa_pass();
+    // add_taa_pass();
     add_bloom_pass();
     add_color_grading_pass();
     add_output_pass();
     if (_fg->need_bake()) {
-        _fg->bake(_context->get_device(),
-                    _context->get_swapchain(), _context->get_cmd_pool());
+        _fg->bake();
     }
     return true;
 }
 
-void MultiPassRenderer::render_scene(std::shared_ptr<sg::Scene> scene) {
+void MultiPassRenderer::render_scene(std::shared_ptr<engine::View> view) {
+    if (!view || !view->get_scene()) {
+        return;
+    }
+    std::shared_ptr<sg::Scene> scene = view->get_scene();
     scene->update();
     scene->upload(_context->get_device());
     scene->update_light();
@@ -78,40 +87,28 @@ void MultiPassRenderer::render_scene(std::shared_ptr<sg::Scene> scene) {
     camera->set_aspect_ratio(_viewport.width / (float)_viewport.height);
     prepare_taa();
 
-    // Acquire image using RenderContext
-    uint32_t active_frame_idx = _context->acquire_image(_context->get_semaphore());
-    if (active_frame_idx == UINT32_MAX) {
+    if (!rhi::rhi_instance->begin_frame()) {
         return;
     }
+    _fg->set_swapchain_texture(rhi::rhi_instance->get_swapchain_texture());
+    _fg->execute(/*active_frame_idx*/);
+    rhi::rhi_instance->end_frame();
 
-    _fg->execute(active_frame_idx, _context->get_device());
-
-    // Submit and present using RenderContext
-    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    _context->submit(
-        _context->get_queue()->get(),
-        _fg->get_command_buf(active_frame_idx)->get(),
-        _context->get_semaphore(),
-        wait_stage,
-        _context->get_fence()
-    );
-
-    
-
-    _context->present(_context->get_queue()->get(), active_frame_idx);
+    rhi::rhi_instance->present();
 
     ++_frame_id;
 }
 
 
 void MultiPassRenderer::prepare_taa() {
+    auto camera = (*_scene)->get_active_camera();
+    _camera_info.proj_mat = camera->get_projection();
+    _camera_info.view_mat = camera->get_view();
+
     // disable taa
     if (!get_taa_render()) {
         return;
     }
-    auto camera = (*_scene)->get_active_camera();
-    _camera_info.proj_mat = camera->get_projection() /* camera->get_view()*/;
-    _camera_info.view_mat = camera->get_view();
 
     glm::vec2 jitter = core::TaaRenderer::halton(_frame_id / 1) - glm::vec2(0.5f);
     glm::vec2 size = 2.0f / glm::vec2(_viewport.width, _viewport.height);
@@ -119,9 +116,7 @@ void MultiPassRenderer::prepare_taa() {
     _camera_info.proj_mat[2].x -= jitter.x;
     _camera_info.proj_mat[2].y -= jitter.y;
 
-    if (get_taa_render()) {
-        get_taa_render()->set_jitter(jitter);
-    }
+    get_taa_render()->set_jitter(jitter);
 }
 
 std::shared_ptr<core::LightRenderer>  MultiPassRenderer::get_light_render(){
@@ -151,61 +146,54 @@ void MultiPassRenderer::add_main_pass() {
 
     std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
 
-    core::AttachmentInfo color_output_info{};
-    color_output_info.fmt = /*VK_FORMAT_R16G16B16A16_SFLOAT*/VK_FORMAT_B10G11R11_UFLOAT_PACK32 /*sc->get_suitable_format()*/;
+    rhi::AttachmentInfo color_output_info{};
+    color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
     color_output_info.depth = 1;
     color_output_info.width = sc->get_display_size().width;
     color_output_info.height = sc->get_display_size().height;
-    color_output_info.img_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    if (_sample_count != VK_SAMPLE_COUNT_1_BIT) {
-        color_output_info.img_usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+    color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+    if (_sample_count != rhi::SampleCount::SC_COUNT_1) {
+        color_output_info.img_usage |= rhi::TextureCreateFlagBit::Memoryless;
     }
     color_output_info.layer = 0;
     color_output_info.level = 0;
     color_output_info.samples = _sample_count;
-    color_output_info.clear_val = VkClearValue {
-        .color = {1.0f, 1.0f, 1.0f, 1.0f}
-    };
+    color_output_info.color_clear_val = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
     color_output_info.is_reused = false;
-    // color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
     color_output_info.img_name = "main_pass_color_output_img";
 
     std::string pass_name = "main_pass_color_output";
-    if (_sample_count != VK_SAMPLE_COUNT_1_BIT) {
+    if (_sample_count != rhi::SampleCount::SC_COUNT_1) {
         pass_name = "tmp_main_pass_color_output";
     }
     else {
-        color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+        color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
     }
     main_pass->add_color_output(pass_name, color_output_info);
 
-    core::AttachmentInfo velocity_output_info{};
-    velocity_output_info.fmt = VK_FORMAT_R16G16_SFLOAT /*VK_FORMAT_B10G11R11_UFLOAT_PACK32*/;
+    rhi::AttachmentInfo velocity_output_info{};
+    velocity_output_info.fmt = rhi::ColorFormat::R16G16_SFLOAT;
     velocity_output_info.depth = 1;
     velocity_output_info.width = sc->get_display_size().width;
     velocity_output_info.height = sc->get_display_size().height;
-    velocity_output_info.img_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    velocity_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     velocity_output_info.layer = 0;
     velocity_output_info.level = 0;
     velocity_output_info.samples = _sample_count;
-    velocity_output_info.clear_val = VkClearValue {
-        .color = {0.0f, 0.0f, 0.0f, 0.0f}
-    };
+    velocity_output_info.color_clear_val = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
     velocity_output_info.is_reused = false;
     velocity_output_info.img_name = "main_pass_velocity_output_img";
-    velocity_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+    velocity_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
     std::string attachment_name = "main_pass_velocity_output";
     main_pass->add_color_output(attachment_name, velocity_output_info);
 
 
     // resloved attchment
-    if (_sample_count != VK_SAMPLE_COUNT_1_BIT) {
-        core::AttachmentInfo resloved_output_info = color_output_info;
-        resloved_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-        resloved_output_info.clear_val = VkClearValue {
-            .color = {0.0f, 1.0f, 0.0f, 1.0f}
-        };
-        resloved_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+    if (_sample_count != rhi::SampleCount::SC_COUNT_1) {
+        rhi::AttachmentInfo resloved_output_info = color_output_info;
+        resloved_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+        resloved_output_info.color_clear_val = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+        resloved_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
         resloved_output_info.img_name = "main_pass_resloved_output_img";
         main_pass->add_reslove_output("main_pass_color_output", resloved_output_info);
     }
@@ -213,15 +201,13 @@ void MultiPassRenderer::add_main_pass() {
     // core::AttachmentInfo reslove_output_info{};
     // main_pass->add_reslove_output("main_pass_reslove_output", reslove_output_info);
 
-    core::AttachmentInfo depth_stencil_info = color_output_info;
-    depth_stencil_info.fmt = VK_FORMAT_D32_SFLOAT;
-    depth_stencil_info.img_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT /*|
-                                     VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT*/;
+    rhi::AttachmentInfo depth_stencil_info = color_output_info;
+    depth_stencil_info.fmt = rhi::ColorFormat::D32_SFLOAT;
+    depth_stencil_info.img_usage = rhi::TextureCreateFlagBit::DepthStencilTargetable | 0;
 
-    depth_stencil_info.clear_val = VkClearValue {
-        .depthStencil = {1.0f, 0}
-    };
-    depth_stencil_info.store_op = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    depth_stencil_info.depth_clear_val = 1.0f;
+    depth_stencil_info.stencil_clear_val = 0;
+    depth_stencil_info.store_op = rhi::AttachmentStoreOp::ASO_DONT_CARE;
     depth_stencil_info.img_name = "main_pass_depth_stencil_output_img";
     depth_stencil_info.is_reused = false;
     main_pass->add_depth_stencil_output("main_pass_depth_stencil_output", depth_stencil_info);
@@ -246,19 +232,20 @@ void MultiPassRenderer::add_output_pass() {
     // std::string tex_sample_name = "transmittance_pass_output";
     output_pass->add_texture_sample(tex_sample_name);
     std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
-    core::AttachmentInfo color_output_info{};
-    color_output_info.fmt = sc->get_suitable_format();
+    rhi::AttachmentInfo color_output_info{};
+    // Keep the final output format consistent with the swapchain image it renders into.
+    color_output_info.fmt = (sc->get_suitable_format() == VK_FORMAT_B8G8R8A8_SRGB)
+                          ? rhi::ColorFormat::B8G8R8A8_SRGB
+                          : rhi::ColorFormat::R8G8B8A8_SRGB;
     color_output_info.depth = 1;
     color_output_info.width = sc->get_display_size().width;
     color_output_info.height = sc->get_display_size().height;
-    color_output_info.img_usage =  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     color_output_info.layer = 0;
     color_output_info.level = 0;
-    color_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    color_output_info.clear_val = VkClearValue {
-        .color = {1.0f, 0.0f, 1.0f, 1.0f}
-    };
-    color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+    color_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+    color_output_info.color_clear_val = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+    color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
     color_output_info.img_name = "output_pass_color_output_img";
     output_pass->add_color_output("output_pass_color_output", color_output_info);
 }
@@ -292,20 +279,18 @@ void MultiPassRenderer::add_taa_pass() {
 
 
     
-    core::AttachmentInfo taa_output_info{};
-    taa_output_info.fmt = /*VK_FORMAT_R16G16B16A16_SFLOAT*/ VK_FORMAT_B10G11R11_UFLOAT_PACK32 /*sc->get_suitable_format()*/;
+    rhi::AttachmentInfo taa_output_info{};
+    taa_output_info.fmt = rhi::ColorFormat::B10G11R11_UFLOAT_PACK32;
     taa_output_info.depth = 1;
     taa_output_info.width = width;
     taa_output_info.height = height;
-    taa_output_info.img_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    taa_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     taa_output_info.layer = 0;
     taa_output_info.level = 0;
-    taa_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    taa_output_info.clear_val = VkClearValue {
-        .color = {0.0f, 0.0f, 1.0f, 1.0f}
-    };
+    taa_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+    taa_output_info.color_clear_val = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
     taa_output_info.is_reused = true;
-    taa_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+    taa_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
     taa_output_info.img_name = "taa_pass_color_output_img";
 
     taa_pass->add_color_output("taa_pass_color_output", taa_output_info);
@@ -328,7 +313,7 @@ void MultiPassRenderer::add_bloom_pass() {
     for (uint8_t i = 0; i < level; i++) {
 
         ss.str("");
-        ss << "bloom_down_sample_" << i;
+        ss << "bloom_down_sample_" << static_cast<int>(i);
         std::string pass_name = ss.str();
         std::shared_ptr<core::FgRenderPass> bloom_down_sample_pass = _fg->add_pass(pass_name);
         core::FgRenderpassSetupData set_up;
@@ -343,21 +328,18 @@ void MultiPassRenderer::add_bloom_pass() {
         set_up.renderer_interface = renderer;
         bloom_down_sample_pass->set_setup_data(set_up);
 
-        core::AttachmentInfo color_output_info{};
-        color_output_info.fmt = VK_FORMAT_B10G11R11_UFLOAT_PACK32 /*VK_FORMAT_R16G16B16A16_SFLOAT*/;
+        rhi::AttachmentInfo color_output_info{};
+        color_output_info.fmt = rhi::ColorFormat::B10G11R11_UFLOAT_PACK32;
         color_output_info.depth = 1;
         color_output_info.width = width >> i;
         color_output_info.height = height >> i;
-        color_output_info.img_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
         color_output_info.layer = 0;
-        color_output_info.level = i;
-        color_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-        color_output_info.clear_val = VkClearValue {
-            .color = {0.0f, 0.0f, 0.0f, 1.0f}
-        };
-        color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
-        // color_output_info.load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        color_output_info.img_name = "bloom_downsample_pass_color_output_img";
+        color_output_info.level = 0;
+        color_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+        color_output_info.color_clear_val = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+        color_output_info.img_name = "bloom_downsample_pass_color_output_img" + std::to_string(i);
         ss.str("");
         ss << "bloom_downsample_pass_color_output" << std::to_string(i);
         std::string color_output_name = ss.str();
@@ -367,7 +349,7 @@ void MultiPassRenderer::add_bloom_pass() {
         std::string tex_name = "";
         if (i == 0) {
             // tex_name = "main_pass_color_output";
-            tex_name = "taa_pass_color_output";
+            tex_name = "main_pass_color_output";
         }
         else {
             ss.str("");
@@ -380,7 +362,7 @@ void MultiPassRenderer::add_bloom_pass() {
     // add up sample passes
     for (uint8_t i = 0; i < level; i++) {
         ss.str("");
-        ss << "bloom_up_sample_" << i;
+        ss << "bloom_up_sample_" << static_cast<int>(i);
         std::string pass_name = ss.str();
 
         std::shared_ptr<core::FgRenderPass> bloom_up_sample_pass = _fg->add_pass(pass_name);
@@ -396,20 +378,18 @@ void MultiPassRenderer::add_bloom_pass() {
         set_up.renderer_interface = renderer;
         bloom_up_sample_pass->set_setup_data(set_up);
 
-        core::AttachmentInfo color_output_info{};
-        color_output_info.fmt = VK_FORMAT_B10G11R11_UFLOAT_PACK32 /*VK_FORMAT_R16G16B16A16_SFLOAT*/;
+        rhi::AttachmentInfo color_output_info{};
+        color_output_info.fmt = rhi::ColorFormat::B10G11R11_UFLOAT_PACK32;
         color_output_info.depth = 1;
         color_output_info.width = width >> (level - i - 1);
         color_output_info.height = height >> (level - i - 1);
-        color_output_info.img_usage =  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
         color_output_info.layer = 0;
-        color_output_info.level = level - i - 1;
-        color_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-        color_output_info.clear_val = VkClearValue {
-            .color = {0.0f, 0.0f, 0.0f, 1.0f}
-        };
-        color_output_info.img_name = "bloom_upsample_pass_color_output_img";
-        color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+        color_output_info.level = 0;
+        color_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+        color_output_info.color_clear_val = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        color_output_info.img_name = "bloom_upsample_pass_color_output_img" + std::to_string(i);
+        color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
         ss.str("");
         ss << "bloom_upsample_pass_color_output" << std::to_string(i);
         std::string color_output_name = ss.str();
@@ -444,23 +424,21 @@ void MultiPassRenderer::add_color_grading_pass() {
     uint16_t width = sc->get_display_size().width;
     uint16_t height = sc->get_display_size().height;
 
-    core::AttachmentInfo color_output_info{};
-    color_output_info.fmt = /*VK_FORMAT_B10G11R11_UFLOAT_PACK32*/ sc->get_suitable_format()/*VK_FORMAT_R16G16B16A16_SFLOAT*/;
+    rhi::AttachmentInfo color_output_info{};
+    color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
     color_output_info.depth = 1;
     color_output_info.width = width;
     color_output_info.height = height;
-    color_output_info.img_usage =  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     color_output_info.layer = 0;
     color_output_info.level = 0;
-    color_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    color_output_info.clear_val = VkClearValue {
-        .color = {1.0f, 0.0f, 1.0f, 1.0f}
-    };
-    color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+    color_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+    color_output_info.color_clear_val = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+    color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
     color_output_info.img_name = "color_grading_output_img";
     color_grading_pass->add_color_output("color_grading_pass_output", color_output_info);
 
-    color_grading_pass->add_texture_sample("taa_pass_color_output");
+    color_grading_pass->add_texture_sample("main_pass_color_output");
     color_grading_pass->add_texture_sample("bloom_upsample_pass_color_output3");
 }
 
@@ -472,19 +450,17 @@ void MultiPassRenderer::add_transmittance_pass() {
     set_up.renderer_interface = std::make_shared<core::TransmittanceLutRenderer>();
     transmittance_pass->set_setup_data(set_up);
     
-    core::AttachmentInfo color_output_info{};
-    color_output_info.fmt = VK_FORMAT_R16G16B16A16_SFLOAT;
+    rhi::AttachmentInfo color_output_info{};
+    color_output_info.fmt = rhi::ColorFormat::R16G16B16A16_SFLOAT;
     color_output_info.depth = 1;
     color_output_info.width = 256;
     color_output_info.height = 64;
-    color_output_info.img_usage =  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     color_output_info.layer = 0;
     color_output_info.level = 0;
-    color_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    color_output_info.clear_val = VkClearValue {
-        .color = {1.0f, 0.0f, 1.0f, 1.0f}
-    };
-    color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+    color_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+    color_output_info.color_clear_val = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+    color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
     color_output_info.img_name = "transmittance_output_img";
 
     transmittance_pass->add_color_output("transmittance_pass_output", color_output_info);
@@ -498,19 +474,17 @@ void MultiPassRenderer::add_sky_view_pass() {
     set_up.renderer_interface = std::make_shared<core::SkyViewLutRenderer>();
     sky_view_pass->set_setup_data(set_up);
     
-    core::AttachmentInfo color_output_info{};
-    color_output_info.fmt = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    rhi::AttachmentInfo color_output_info{};
+    color_output_info.fmt = rhi::ColorFormat::B10G11R11_UFLOAT_PACK32;
     color_output_info.depth = 1;
     color_output_info.width = 192;
     color_output_info.height = 108;
-    color_output_info.img_usage =  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     color_output_info.layer = 0;
     color_output_info.level = 0;
-    color_output_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    color_output_info.clear_val = VkClearValue {
-        .color = {1.0f, 0.0f, 1.0f, 1.0f}
-    };
-    color_output_info.store_op = VK_ATTACHMENT_STORE_OP_STORE;
+    color_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+    color_output_info.color_clear_val = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+    color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
     color_output_info.img_name = "sky_view_output_img";
 
     sky_view_pass->add_color_output("sky_view_pass_output", color_output_info);
@@ -526,7 +500,7 @@ void MultiPassRenderer::set_viewport(int offset_x, int offset_y, uint16_t width,
     _viewport.x = offset_x;
     _viewport.y = offset_y;
 
-    _fg->set_viewport(_viewport);
+    // _fg->set_viewport(_viewport);
     if (get_taa_render()) {
         get_taa_render()->set_frame_size(glm::vec2(width, height));
     }
