@@ -1,7 +1,0 @@
-{
-  "paramBlockSize": 32,
-  "params": [
-    { "name": "tint", "offset": 0, "size": 16 },
-    { "name": "strength", "offset": 16, "size": 4 }
-  ]
-}

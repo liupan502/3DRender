@@ -111,7 +111,7 @@ void DescriptorLayout::create_layout(PipelineFeature feature) {
 }
 
 BaseDescriptorLayout::BaseDescriptorLayout(){
-    create_layout(PipelineFeature(LightInfo{}, std::shared_ptr<sg::Material>(nullptr), std::vector<std::vector<sg::VertexAttribute>>()));
+    create_layout(PipelineFeature(LightInfo{}, nullptr, std::vector<std::vector<sg::VertexAttribute>>()));
 }
 
 BaseDescriptorLayout::BaseDescriptorLayout(PipelineFeature feature) : DescriptorLayout(feature){
@@ -124,14 +124,12 @@ void BaseDescriptorLayout::init_bindings(PipelineFeature feature) {
     add_fragment_image_sampler_binding(10, 1);
     add_fragment_uniform_binding(18, 1);
 
-    if (feature.is_custom_shader()) {
-        const auto& shader_desc = feature.get_custom_shader_desc();
-        if (shader_desc.param_block_size > 0) {
-            add_fragment_uniform_binding(20, 1);
-        }
-        for (const auto& texture : shader_desc.textures) {
-            add_fragment_image_sampler_binding(texture.binding, 1);
-        }
+    const auto& shader_desc = feature.get_custom_shader_desc();
+    if (shader_desc.param_block_size > 0) {
+        add_fragment_uniform_binding(20, 1);
+    }
+    for (const auto& texture : shader_desc.textures) {
+        add_fragment_image_sampler_binding(texture.binding, 1);
     }
 
     try_enable_light(feature);
@@ -160,52 +158,23 @@ void BaseDescriptorLayout::init_push_constants(PipelineFeature feature) {
 }
 
 void BaseDescriptorLayout::try_enable_light(PipelineFeature feature) {
+    // Lit custom materials are always compiled against the maximum light
+    // counts, so their descriptors are declared with fixed sizes regardless of
+    // how many lights the current scene actually contains.
+    if (!feature.get_custom_shader_desc().lit) {
+        return;
+    }
+
     LightInfo light_info = feature.get_light_info();
-    if (!feature.get_material_ability().enable_light && !feature.get_light_info().has_light()) {
-        return;
-    }
 
-    if (feature.is_custom_shader()) {
-        if (!feature.get_custom_shader_desc().lit) {
-            return;
-        }
-
-        add_fragment_uniform_binding(14, 1);
-        add_fragment_uniform_binding(19, 1);
-        add_fragment_uniform_binding(13, kMaxDirectionalLights);
-        add_fragment_uniform_binding(12, 1);
-        add_fragment_uniform_binding(11, 1);
-
-        if (light_info.environment_light_count > 0 &&
-                feature.get_material_ability().enable_environment) {
-            add_fragment_image_sampler_binding(15, 1);
-            add_fragment_image_sampler_binding(16, 1);
-            add_fragment_uniform_binding(17, 1);
-        }
-        return;
-    }
-
-    // light vertex info
-    add_vertex_uniform_binding(1, 1);
-
-    // light fragment global info
     add_fragment_uniform_binding(14, 1);
-
-    if (light_info.directional_light_count > 0) {
-        add_fragment_uniform_binding(13, light_info.directional_light_count);
-    }
-
-    if (light_info.spot_light_count > 0) {
-        add_fragment_uniform_binding(12, light_info.spot_light_count);
-    }
-
-    if (light_info.point_light_count > 0) {
-        add_fragment_uniform_binding(11, light_info.point_light_count);
-    }
+    add_fragment_uniform_binding(19, 1);
+    add_fragment_uniform_binding(13, kMaxDirectionalLights);
+    add_fragment_uniform_binding(12, 1);
+    add_fragment_uniform_binding(11, 1);
 
     if (light_info.environment_light_count > 0 &&
-            feature.get_material_ability().enable_environment &&
-            feature.get_material_ability().enable_light) {
+            feature.get_material_ability().enable_environment) {
         add_fragment_image_sampler_binding(15, 1);
         add_fragment_image_sampler_binding(16, 1);
         add_fragment_uniform_binding(17, 1);

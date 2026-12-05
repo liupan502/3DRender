@@ -1,0 +1,10 @@
+{
+    "name": "builtin_unlit",
+    "shaderMode": "custom",
+    "lit": false,
+    "vertexShader": "materials/builtin.vert",
+    "fragmentShader": "materials/builtin.frag",
+    "shaderKey": "builtin_unlit",
+    "isEnvironmentEnabled": false,
+    "params": []
+}

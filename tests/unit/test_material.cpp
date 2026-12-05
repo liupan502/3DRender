@@ -5,6 +5,7 @@
 #include <set>
 #include <string>
 
+#include <core/material_package.h>
 #include <scenegraph/components/material.h>
 #include <utils/file_helper.h>
 
@@ -65,6 +66,34 @@ TEST_F(MaterialTest, AbilityBitPackingIsCollisionFree) {
     }
 }
 
+TEST_F(MaterialTest, DefaultMaterialUsesBuiltinCustomShader) {
+    Material material(nullptr);
+
+    ASSERT_TRUE(material.is_custom());
+    ASSERT_TRUE(material.is_builtin());
+    EXPECT_TRUE(material.get_light_enabled());
+
+    const auto& desc = material.get_shader_desc();
+    EXPECT_EQ(desc.shader_key, "builtin_lit");
+    EXPECT_EQ(desc.shader_package, zr::core::kDefaultMaterialPackage);
+    EXPECT_EQ(desc.param_block_size, 0u);
+
+    material.set_light_enabled(false);
+    EXPECT_EQ(material.get_shader_desc().shader_key, "builtin_unlit");
+    EXPECT_EQ(material.get_shader_desc().shader_package,
+              zr::core::kDefaultMaterialPackage);
+    EXPECT_FALSE(material.get_shader_desc().lit);
+}
+
+TEST_F(MaterialTest, UserShaderClearsBuiltinFlag) {
+    Material material(nullptr);
+    material.set_custom_shader("v.vert", "f.frag", "user_key", "user_package");
+
+    EXPECT_TRUE(material.is_custom());
+    EXPECT_FALSE(material.is_builtin());
+    EXPECT_EQ(material.get_shader_desc().shader_key, "user_key");
+}
+
 TEST_F(MaterialTest, SettersRoundTrip) {
     Material material(nullptr);
 
@@ -95,6 +124,49 @@ TEST_F(MaterialTest, SettersRoundTrip) {
     material.set_base_color_factor(glm::vec4(0.5f, 0.6f, 0.7f, 1.0f));
     EXPECT_NEAR(material.get_base_color_factor().x, 0.5f, 1e-6f);
     EXPECT_NEAR(material.get_base_color_factor().w, 1.0f, 1e-6f);
+}
+
+TEST_F(MaterialTest, LoadsCompiledShaderPackageVariants) {
+    auto package = zr::core::MaterialPackage::load(
+        zr::core::kDefaultMaterialPackage);
+    ASSERT_NE(package, nullptr);
+    ASSERT_TRUE(package->valid());
+    ASSERT_EQ(package->materials()["materials"].size(), 4u);
+
+    const auto* shader = package->get_shader("builtin_lit");
+    ASSERT_NE(shader, nullptr);
+    EXPECT_TRUE(shader->lit());
+    EXPECT_EQ(shader->param_block_size(), 0u);
+
+    zr::core::MaterialShaderVariantView variant;
+    ASSERT_TRUE(shader->get_variant("lit1_sk0_env0_vc0", variant));
+    EXPECT_NE(variant.vert, nullptr);
+    EXPECT_GT(variant.vert_size, 0u);
+    EXPECT_NE(variant.frag, nullptr);
+    EXPECT_GT(variant.frag_size, 0u);
+
+    // Lit materials always contain both env variants.
+    EXPECT_TRUE(shader->get_variant("lit1_sk0_env1_vc0", variant));
+    EXPECT_FALSE(shader->get_variant("does_not_exist", variant));
+
+    const auto* unlit = package->get_shader("builtin_unlit");
+    ASSERT_NE(unlit, nullptr);
+    EXPECT_FALSE(unlit->lit());
+    EXPECT_TRUE(unlit->get_variant("lit0_sk0_env0_vc0", variant));
+    EXPECT_FALSE(unlit->get_variant("lit0_sk0_env1_vc0", variant));
+}
+
+TEST_F(MaterialTest, SourceMaterialsSharePackageShaders) {
+    auto package = zr::core::MaterialPackage::load(
+        zr::core::kDefaultMaterialPackage);
+    ASSERT_NE(package, nullptr);
+    ASSERT_TRUE(package->valid());
+
+    // builtin_lit and builtin_unlit share the same source but differ by lit,
+    // so they must have separate entries; identical source+lit would share.
+    const auto* shader = package->get_shader("builtin_lit");
+    ASSERT_NE(shader, nullptr);
+    EXPECT_GT(shader->source_hash(), 0u);
 }
 
 TEST_F(MaterialTest, CustomLayoutHashIsDeterministicAndSensitive) {
@@ -199,30 +271,38 @@ TEST_F(MaterialTest, LoadsMaterialFixtureAndShaderLayout) {
 
     const auto& desc = material.get_shader_desc();
     EXPECT_EQ(desc.shader_key, "custom_fixture");
-    // The value comes from the compiled layout.json, not the .mat file.
+    // The value comes from the compiled .zmat parameter table, not the .mat file.
     EXPECT_EQ(desc.param_block_size, 32u);
-    ASSERT_EQ(desc.params.size(), 2u);
+    ASSERT_EQ(desc.params.size(), 3u);
 
     bool found_tint = false;
-    bool found_strength = false;
+    bool found_metallic = false;
+    bool found_roughness = false;
     for (const auto& param : desc.params) {
         if (param.name == "tint") {
             found_tint = true;
-            EXPECT_EQ(param.type, MaterialParamType::Vec4);
+            EXPECT_EQ(param.type, MaterialParamType::Vec3);
             EXPECT_EQ(param.offset, 0u);
-            EXPECT_EQ(param.size, 16u);
+            EXPECT_EQ(param.size, 12u);
             EXPECT_NEAR(param.values[0], 1.0f, 1e-6f);
             EXPECT_NEAR(param.values[1], 0.5f, 1e-6f);
-        } else if (param.name == "strength") {
-            found_strength = true;
+        } else if (param.name == "metallic_scale") {
+            found_metallic = true;
+            EXPECT_EQ(param.type, MaterialParamType::Float);
+            EXPECT_EQ(param.offset, 12u);
+            EXPECT_EQ(param.size, 4u);
+            EXPECT_NEAR(param.values[0], 2.0f, 1e-6f);
+        } else if (param.name == "roughness_scale") {
+            found_roughness = true;
             EXPECT_EQ(param.type, MaterialParamType::Float);
             EXPECT_EQ(param.offset, 16u);
             EXPECT_EQ(param.size, 4u);
-            EXPECT_NEAR(param.values[0], 2.0f, 1e-6f);
+            EXPECT_NEAR(param.values[0], 0.5f, 1e-6f);
         }
     }
     EXPECT_TRUE(found_tint);
-    EXPECT_TRUE(found_strength);
+    EXPECT_TRUE(found_metallic);
+    EXPECT_TRUE(found_roughness);
 
     EXPECT_TRUE(material.get_transparent_enabled());
     EXPECT_TRUE(material.get_environment_enabled());

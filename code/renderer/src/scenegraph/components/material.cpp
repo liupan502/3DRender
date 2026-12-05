@@ -4,6 +4,7 @@
 
 #include <scenegraph/components/material.h>
 #include <core/buffer.h>
+#include <core/material_package.h>
 #include <string.h>
 #include <utils/file_helper.h>
 #include <iostream>
@@ -82,9 +83,10 @@ namespace {
 bool MaterialShaderDesc::operator<(const MaterialShaderDesc& other) const {
     if (is_custom != other.is_custom) return is_custom < other.is_custom;
     if (lit != other.lit) return lit < other.lit;
+    if (builtin != other.builtin) return builtin < other.builtin;
     if (shader_key != other.shader_key) return shader_key < other.shader_key;
-    if (compiled_shader_dir != other.compiled_shader_dir) {
-        return compiled_shader_dir < other.compiled_shader_dir;
+    if (shader_package != other.shader_package) {
+        return shader_package < other.shader_package;
     }
     if (layout_hash != other.layout_hash) return layout_hash < other.layout_hash;
     if (param_block_size != other.param_block_size) return param_block_size < other.param_block_size;
@@ -130,16 +132,18 @@ void Material::update_texture(TextureType type, std::shared_ptr<Texture> tex)
 void Material::set_custom_shader(const std::string& vertex_shader_path,
                                  const std::string& fragment_shader_path,
                                  const std::string& shader_key,
-                                 const std::string& compiled_shader_dir) {
+                                 const std::string& shader_package) {
     _shader_desc.is_custom = true;
+    _shader_desc.builtin = false;
     _shader_desc.vertex_shader_path = vertex_shader_path;
     _shader_desc.fragment_shader_path = fragment_shader_path;
     _shader_desc.shader_key = shader_key;
-    _shader_desc.compiled_shader_dir = compiled_shader_dir;
+    _shader_desc.shader_package = shader_package;
     compute_custom_layout_hash();
 }
 
 void Material::add_custom_param(const MaterialParam& param) {
+    _shader_desc.builtin = false;
     _shader_desc.params.emplace_back(param);
     compute_custom_layout_hash();
 }
@@ -152,6 +156,7 @@ void Material::set_custom_texture(const std::string& name, uint32_t binding,
                   << binding << std::endl;
         return;
     }
+    _shader_desc.builtin = false;
     auto it = std::find_if(_shader_desc.textures.begin(), _shader_desc.textures.end(),
                            [&](const MaterialTextureSlot& slot) {
                                return slot.name == name;
@@ -170,14 +175,30 @@ void Material::set_custom_texture(const std::string& name, uint32_t binding,
 
 void Material::set_custom_layout(const std::vector<MaterialParam>& params,
                                  uint32_t param_block_size) {
+    _shader_desc.builtin = false;
     _shader_desc.params = params;
     _shader_desc.param_block_size = param_block_size;
     compute_custom_layout_hash();
 }
 
+void Material::apply_builtin_shader(bool lit) {
+    _shader_desc = MaterialShaderDesc{};
+    _shader_desc.is_custom = true;
+    _shader_desc.builtin = true;
+    _shader_desc.lit = lit;
+    _shader_desc.shader_key = lit ? "builtin_lit" : "builtin_unlit";
+    _shader_desc.shader_package = core::kDefaultMaterialPackage;
+    _shader_desc.param_block_size = 0;
+    _shader_desc.params.clear();
+    _shader_desc.textures.clear();
+    _ability.enable_light = lit ? 1 : 0;
+    compute_custom_layout_hash();
+}
+
 void Material::compute_custom_layout_hash() {
     std::stringstream ss;
-    ss << _shader_desc.shader_key << "|" << (_shader_desc.lit ? 1 : 0)
+    ss << _shader_desc.shader_package << "|" << _shader_desc.shader_key
+       << "|" << (_shader_desc.lit ? 1 : 0)
        << "|" << _shader_desc.param_block_size;
     for (const auto& param : _shader_desc.params) {
         ss << "|p:" << param.name << ":" << static_cast<int>(param.type)
@@ -226,40 +247,46 @@ std::vector<uint8_t> Material::get_custom_param_data() const {
     return build_custom_param_data();
 }
 
-bool Material::load_custom_layout(const std::string& compiled_shader_dir) {
-    if (compiled_shader_dir.empty()) {
+bool Material::load_shader_entry(
+        const std::shared_ptr<const core::MaterialPackage>& package,
+        const std::string& shader_key) {
+    if (shader_key.empty()) {
         return false;
     }
 
-    std::string path = compiled_shader_dir + "/layout.json";
-    std::string full_path = utils::FileHelper::assert_base_dir + path;
-#ifdef WIN32
-    for (char& c : full_path) {
-        if (c == '/') c = '\\';
+    std::shared_ptr<const core::MaterialPackage> resolved = package;
+    if (!resolved) {
+        std::string package_path = _shader_desc.shader_package;
+        if (package_path.empty()) {
+            package_path = core::kDefaultMaterialPackage;
+        }
+        resolved = core::MaterialPackage::load(package_path);
     }
-#endif
-    std::ifstream input(full_path);
-    if (!input.is_open()) {
+    if (!resolved || !resolved->valid()) {
         return false;
     }
 
-    Json::Value layout;
-    Json::Reader reader;
-    if (!reader.parse(input, layout)) {
+    const core::MaterialShaderEntry* entry = resolved->get_shader(shader_key);
+    if (!entry) {
         return false;
     }
 
-    _shader_desc.param_block_size = layout.get("paramBlockSize", _shader_desc.param_block_size).asUInt();
-    auto layout_params = layout.get("params", Json::Value(Json::arrayValue));
-    for (const auto& json_param : layout_params) {
-        std::string name = json_param.get("name", "").asString();
+    _shader_desc.shader_package = resolved->path();
+    _shader_desc.lit = entry->lit();
+    _shader_desc.param_block_size = entry->param_block_size();
+    for (const auto& info : entry->params()) {
         auto it = std::find_if(_shader_desc.params.begin(), _shader_desc.params.end(),
-                               [&](const MaterialParam& param) { return param.name == name; });
+                               [&](const MaterialParam& param) {
+                                   return param.name == info.name;
+                               });
         if (it == _shader_desc.params.end()) {
             continue;
         }
-        it->offset = json_param.get("offset", it->offset).asUInt();
-        it->size = json_param.get("size", it->size).asUInt();
+        it->offset = info.offset;
+        it->size = info.size;
+        if (info.type <= static_cast<uint8_t>(MaterialParamType::Mat4)) {
+            it->type = static_cast<MaterialParamType>(info.type);
+        }
     }
     compute_custom_layout_hash();
     return true;
@@ -352,11 +379,22 @@ Material::Material(Node *node) : Component(node)
     memset(&_frag_uniform_buf_obj, 0, sizeof(_frag_uniform_buf_obj));
     _frag_uniform_buf_obj.jitter_info.x = 1.0f;
     _frag_uniform_buf_obj.base_color_factor = glm::vec4(1.0f);
+
+    // Every material is a custom material. When the user does not provide a
+    // shader, the engine's built-in default shader is used.
+    apply_builtin_shader(true);
 }
 
 void Material::set_light_enabled(bool enabled)
 {
     _ability.enable_light = enabled ? 1 : 0;
+
+    if (_shader_desc.builtin && _shader_desc.lit != enabled) {
+        _shader_desc.lit = enabled;
+        _shader_desc.shader_key = enabled ? "builtin_lit" : "builtin_unlit";
+        _shader_desc.shader_package = core::kDefaultMaterialPackage;
+        compute_custom_layout_hash();
+    }
 }
 
 bool Material::get_light_enabled() const
@@ -497,7 +535,12 @@ Json::Value Material::tojson()
     base_color.append(base_color_factor.w);
     mat["baseColorFactor"] = base_color;
 
-    if (_shader_desc.is_custom)
+    if (_shader_desc.builtin)
+    {
+        mat["shaderMode"] = "builtin";
+        mat["lit"] = _shader_desc.lit;
+    }
+    else if (_shader_desc.is_custom)
     {
         mat["shaderMode"] = "custom";
         mat["lit"] = _shader_desc.lit;
@@ -513,9 +556,9 @@ Json::Value Material::tojson()
         {
             mat["shaderKey"] = _shader_desc.shader_key;
         }
-        if (!_shader_desc.compiled_shader_dir.empty())
+        if (!_shader_desc.shader_package.empty())
         {
-            mat["compiledShaderDir"] = _shader_desc.compiled_shader_dir;
+            mat["shaderPackage"] = _shader_desc.shader_package;
         }
 
         Json::Value params(Json::arrayValue);
@@ -554,7 +597,8 @@ Json::Value Material::tojson()
 
     return mat;
 }
-void Material::loadjson(Json::Value &json_mat)
+void Material::loadjson(Json::Value &json_mat,
+                        const std::shared_ptr<const core::MaterialPackage>& package)
 {
     auto shader_mode = json_mat.get("shaderMode", "").asString();
     bool is_custom_shader = shader_mode == "custom";
@@ -565,7 +609,8 @@ void Material::loadjson(Json::Value &json_mat)
     }
     if (!is_custom_shader)
     {
-        _shader_desc = MaterialShaderDesc{};
+        bool lit = json_mat.get("lit", get_light_enabled()).asBool();
+        apply_builtin_shader(lit);
     }
     else
     {
@@ -576,7 +621,8 @@ void Material::loadjson(Json::Value &json_mat)
         _shader_desc.lit = json_mat.get("lit", true).asBool();
         _shader_desc.vertex_shader_path = json_mat.get("vertexShader", "").asString();
         _shader_desc.fragment_shader_path = json_mat.get("fragmentShader", "").asString();
-        _shader_desc.compiled_shader_dir = json_mat.get("compiledShaderDir", "").asString();
+        _shader_desc.shader_package =
+            json_mat.get("shaderPackage", core::kDefaultMaterialPackage).asString();
         std::string shader_key = json_mat.get("shaderKey", "").asString();
         if (!shader_key.empty())
         {
@@ -620,13 +666,7 @@ void Material::loadjson(Json::Value &json_mat)
             set_custom_texture(name, binding, texture, path);
         }
 
-        if (_shader_desc.compiled_shader_dir.empty() &&
-            !_shader_desc.shader_key.empty())
-        {
-            _shader_desc.compiled_shader_dir =
-                "shaders/spv/material/" + _shader_desc.shader_key;
-        }
-        load_custom_layout(_shader_desc.compiled_shader_dir);
+        load_shader_entry(package, _shader_desc.shader_key);
         compute_custom_layout_hash();
     }
 
@@ -682,19 +722,6 @@ bool Material::load(const std::string &path)
     {
         _shader_desc.shader_key = get_file_stem(path);
         loadjson(json_mat);
-        if (_shader_desc.is_custom)
-        {
-            if (_shader_desc.shader_key.empty())
-            {
-                _shader_desc.shader_key = get_file_stem(path);
-            }
-            if (_shader_desc.compiled_shader_dir.empty())
-            {
-                _shader_desc.compiled_shader_dir = "shaders/spv/material/" + _shader_desc.shader_key;
-            }
-            load_custom_layout(_shader_desc.compiled_shader_dir);
-            compute_custom_layout_hash();
-        }
         return true;
     }
     return false;

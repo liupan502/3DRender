@@ -7,9 +7,9 @@
 #include <scenegraph/components/material.h>
 #include <scenegraph/components/mesh.h>
 #include <core/fg/fg_render_pass.h>
+#include <core/material_package.h>
 #include <utils/log.h>
 #include <utils/shader_generator.h>
-#include <utils/file_helper.h>
 
 // #include "../../vulkan/vulkan_util.h"
 using namespace zr::core;
@@ -228,29 +228,8 @@ void Pipeline::create_pipeline_cache() {
 }
 
 void BasePipeline::create_shader_stage() {
-    // Compute variant .spv paths from PipelineFeature
-    std::string vert_path = zr::utils::ShaderGenerator::get_shader_path("textured.vert", _feature);
-    std::string frag_path = zr::utils::ShaderGenerator::get_shader_path("textured.frag", _feature);
-
-    // vertex shader
-    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, vert_path.c_str()));
-
-    // fragment shader
-    _shader_modules.push_back(std::make_shared<ShaderModule>(_device, frag_path.c_str()));
-
-    VkPipelineShaderStageCreateInfo vtx_ci{};
-    vtx_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    vtx_ci.module = _shader_modules[0]->get();
-    vtx_ci.stage = VK_SHADER_STAGE_VERTEX_BIT;
-    vtx_ci.pName = "main";
-    _shader_cis.push_back(vtx_ci);
-
-    VkPipelineShaderStageCreateInfo frag_ci{};
-    frag_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    frag_ci.module = _shader_modules[1]->get();
-    frag_ci.pName = "main";
-    frag_ci.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    _shader_cis.push_back(frag_ci);
+    // Legacy Vulkan pipeline path is unused: BasePipeline builds its RHI
+    // graphics pipeline directly in build_rhi_pipeline().
 }
 
 VkFormat get_data_format(rhi::VertexAttribute type) {
@@ -331,43 +310,42 @@ void BasePipeline::create_pipeline_layout() {
 
 void BasePipeline::build_rhi_pipeline() {
     auto ability = _feature.get_material_ability();
-    const bool use_textured_shader = ability.enable_texture || ability.enable_color;
 
-    std::string vert_path;
-    std::string frag_path;
-    if (_feature.is_custom_shader()) {
-        const auto& shader_desc = _feature.get_custom_shader_desc();
-        std::string shader_dir = shader_desc.compiled_shader_dir;
-        if (shader_dir.empty()) {
-            shader_dir = "shaders/spv/material/" + shader_desc.shader_key;
-        }
-        std::string variant_key = zr::utils::ShaderGenerator::compute_variant_key(_feature);
-        vert_path = shader_dir + "/" + shader_desc.shader_key + ".vert." + variant_key + ".spv";
-        frag_path = shader_dir + "/" + shader_desc.shader_key + ".frag." + variant_key + ".spv";
-    }
-    else {
-        const std::string vert_shader_name = use_textured_shader ? "textured.vert" : "untextured.vert";
-        const std::string frag_shader_name = use_textured_shader ? "textured.frag" : "untextured.frag";
-        vert_path = zr::utils::ShaderGenerator::get_shader_path(vert_shader_name, _feature);
-        frag_path = zr::utils::ShaderGenerator::get_shader_path(frag_shader_name, _feature);
+    // All materials are custom materials (the engine's built-in default is just
+    // another custom material), so the shader is always selected by the
+    // material shader descriptor and the per-feature variant key.
+    const auto& shader_desc = _feature.get_custom_shader_desc();
+    const std::string variant_key =
+        zr::utils::ShaderGenerator::compute_variant_key(_feature);
+    auto shader_package =
+        zr::core::MaterialPackage::load(shader_desc.shader_package);
+    const zr::core::MaterialShaderEntry* shader_entry =
+        shader_package ? shader_package->get_shader(shader_desc.shader_key)
+                       : nullptr;
+    zr::core::MaterialShaderVariantView variant;
+    if (!shader_package || !shader_entry ||
+        shader_entry->lit() != shader_desc.lit ||
+        !shader_entry->get_variant(variant_key, variant)) {
+        LOGD("material shader variant not found: %s#%s (%s)",
+             shader_desc.shader_package.c_str(),
+             shader_desc.shader_key.c_str(), variant_key.c_str());
+        return;
     }
 
     // shader stages
     {
-        auto spirv = zr::utils::FileHelper().load_content(vert_path.c_str());
         rhi::ShaderModuleCreateInfo ci{};
         ci.type = rhi::ShaderModuleType::SMT_VERTEX;
-        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
-        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.content = const_cast<uint8_t*>(variant.vert);
+        ci.len = variant.vert_size;
         ci.is_bin = true;
         _ci.vertex_shader = rhi::rhi_instance->create_shader_module(ci);
     }
     {
-        auto spirv = zr::utils::FileHelper().load_content(frag_path.c_str());
         rhi::ShaderModuleCreateInfo ci{};
         ci.type = rhi::ShaderModuleType::SMT_FRAGMENT;
-        ci.content = reinterpret_cast<uint8_t*>(spirv.data());
-        ci.len = static_cast<uint32_t>(spirv.size());
+        ci.content = const_cast<uint8_t*>(variant.frag);
+        ci.len = variant.frag_size;
         ci.is_bin = true;
         _ci.fragment_shader = rhi::rhi_instance->create_shader_module(ci);
     }
@@ -483,9 +461,7 @@ uint64_t PipelineFeature::get_val() {
     val = (val << 32) | static_cast<uint64_t>(_material_ability.get_val());
     val = (val << 4) | (static_cast<uint64_t>(_sample_count) & 0xFull);
     val = (val << 8) | (static_cast<uint64_t>(_color_attachment_count) & 0xFFull);
-    if (_custom_shader_desc.is_custom) {
-        val ^= _custom_shader_desc.layout_hash;
-    }
+    val ^= _custom_shader_desc.layout_hash;
     return val;
 }
 
@@ -590,9 +566,7 @@ PipelineFeature::PipelineFeature(LightInfo light_info, std::shared_ptr<sg::Mater
                             _color_attachment_count(color_attachment_count){
     if (material) {
         _material_ability = material->get_ability();
-        if (material->is_custom()) {
-            _custom_shader_desc = material->get_shader_desc();
-        }
+        _custom_shader_desc = material->get_shader_desc();
     }
 }
 

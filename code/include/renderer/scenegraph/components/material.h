@@ -21,6 +21,7 @@ namespace zr
     namespace core
     {
         class UniformBuffer;
+        class MaterialPackage;
     }
 
     namespace sg
@@ -56,10 +57,11 @@ namespace zr
         {
             bool is_custom{false};
             bool lit{true};
+            bool builtin{false};
             std::string shader_key;
             std::string vertex_shader_path;
             std::string fragment_shader_path;
-            std::string compiled_shader_dir;
+            std::string shader_package;
             uint32_t param_block_size{0};
             uint64_t layout_hash{0};
             std::vector<MaterialParam> params;
@@ -184,7 +186,13 @@ namespace zr
             inline MaterialAbility get_ability() const { return _ability; };
 
             inline bool is_custom() const { return _shader_desc.is_custom; };
+            inline bool is_builtin() const { return _shader_desc.builtin; };
             inline const MaterialShaderDesc& get_shader_desc() const { return _shader_desc; };
+
+            /// Populate the material with one of the engine-provided default
+            /// shaders. Built-in materials follow exactly the same rules as any
+            /// custom .mat material, they are just authored by the engine.
+            void apply_builtin_shader(bool lit);
             inline std::vector<MaterialTextureSlot>& get_custom_textures() { return _shader_desc.textures; };
             inline std::shared_ptr<core::UniformBuffer> get_custom_param_buf() const { return _custom_param_buf; };
 
@@ -194,7 +202,7 @@ namespace zr
             void set_custom_shader(const std::string& vertex_shader_path,
                                    const std::string& fragment_shader_path,
                                    const std::string& shader_key,
-                                   const std::string& compiled_shader_dir);
+                                   const std::string& shader_package);
             void add_custom_param(const MaterialParam& param);
             void set_custom_texture(const std::string& name, uint32_t binding,
                                     std::shared_ptr<Texture> texture,
@@ -238,13 +246,16 @@ namespace zr
 
 
             Json::Value tojson();
-             
-            void loadjson(Json::Value& json);
+
+            void loadjson(Json::Value& json,
+                          const std::shared_ptr<const core::MaterialPackage>& package = nullptr);
 
         private:
             void compute_custom_layout_hash();
             std::vector<uint8_t> build_custom_param_data() const;
-            bool load_custom_layout(const std::string& compiled_shader_dir);
+            bool load_shader_entry(
+                const std::shared_ptr<const core::MaterialPackage>& package,
+                const std::string& shader_key);
 
             std::map<TextureType, std::shared_ptr<Texture>> _texs;
             MaterialAbility _ability;

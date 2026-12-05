@@ -104,7 +104,7 @@ CreatePipelineFunc TaaRenderer::get_pipeline_creator() {
 
 void TaaRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& res) {
     if (!_desc_set) {
-        _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), std::make_shared<sg::Material>(nullptr),
+        _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), nullptr,
                                     std::vector<std::vector<sg::VertexAttribute>>(),
                                     res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
                                     res.render_target ? res.render_target->get_color_attachment_count() : 1);

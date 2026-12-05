@@ -28,7 +28,7 @@ TEST(ShaderGeneratorTest, VariantKeyMatchesPythonFormat) {
 
     PipelineFeature feature(light, material, attrs());
     EXPECT_EQ(zr::utils::ShaderGenerator::compute_variant_key(feature),
-              "d1_p2_s0_sk0_env0_vc0");
+              "lit1_sk0_env0_vc0");
 }
 
 TEST(ShaderGeneratorTest, VariantKeyIncludesMaterialFlags) {
@@ -45,19 +45,21 @@ TEST(ShaderGeneratorTest, VariantKeyIncludesMaterialFlags) {
 
     PipelineFeature feature(light, material, attrs());
     EXPECT_EQ(zr::utils::ShaderGenerator::compute_variant_key(feature),
-              "d1_p1_s1_sk1_env1_vc1");
+              "lit1_sk1_env1_vc1");
 }
 
-TEST(ShaderGeneratorTest, VariantPathUsesShaderNameAndKey) {
+TEST(ShaderGeneratorTest, UnlitVariantNeverUsesEnvironment) {
     auto material = std::make_shared<zr::sg::Material>(nullptr);
+    material->set_light_enabled(false);
+    material->set_environment_enabled(true);
+
     LightInfo light{};
-    light.directional_light_count = 1;
+    light.directional_light_count = 3;
+    light.environment_light_count = 1;
 
     PipelineFeature feature(light, material, attrs());
-    EXPECT_EQ(zr::utils::ShaderGenerator::get_shader_path("textured.vert", feature),
-              "shaders/spv/textured.vert.d1_p0_s0_sk0_env0_vc0.spv");
-    EXPECT_EQ(zr::utils::ShaderGenerator::get_shader_path("textured.frag", feature),
-              "shaders/spv/textured.frag.d1_p0_s0_sk0_env0_vc0.spv");
+    EXPECT_EQ(zr::utils::ShaderGenerator::compute_variant_key(feature),
+              "lit0_sk0_env0_vc0");
 }
 
 TEST(ShaderGeneratorTest, SimplePathHasNoVariantKey) {

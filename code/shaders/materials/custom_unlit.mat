@@ -5,7 +5,6 @@
     "vertexShader": "materials/custom_unlit.vert",
     "fragmentShader": "materials/custom_unlit.frag",
     "shaderKey": "custom_unlit",
-    "compiledShaderDir": "shaders/spv/material/custom_unlit",
     "isEnvironmentEnabled": false,
     "params": []
 }

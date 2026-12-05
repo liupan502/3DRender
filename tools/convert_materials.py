@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Convert legacy material files into single-material .mat files.
+"""Convert legacy material files into per-material .mat sources.
 
-The engine now supports one material per .mat file.  Legacy files use a
-"mats" array that stores every material of a model in one file.  This tool
-splits those entries into <model>/materials/<name>.mat while preserving all
-existing material fields.
-
-A generated file without "shaderMode": "custom" uses the engine's built-in
-material pipeline.  Files with custom shader fields keep those fields and are
-compiled by tools/compile_material.py.
+Material sources are compiler input: tools/compile_material.py packs every
+material definition and its compiled shaders into a single .zmat package.
+Legacy files use a "mats" array that stores every material of a model in one
+file; this tool can split those entries into <model>/materials/<name>.mat
+while preserving all existing material fields.
 """
 
 import argparse
@@ -56,16 +53,25 @@ def normalize_entry(entry, source: Path, default_name=None):
         material["shaderMode"] = "custom"
         shader_key = material.get("shaderKey") or sanitize_filename(name)
         material["shaderKey"] = shader_key
-        if not material.get("compiledShaderDir"):
-            material["compiledShaderDir"] = f"shaders/spv/material/{shader_key}"
+        material.pop("compiledShaderDir", None)
+        if not material.get("shaderPackage"):
+            material["shaderPackage"] = "shaders/spv/material/materials.zmat"
         for key in ("vertexShader", "fragmentShader"):
             if not material.get(key):
                 print(
                     f"WARNING: {source}: custom material '{name}' has no '{key}'",
                     file=sys.stderr,
                 )
-    elif material.get("shaderMode") == "builtin":
-        material.pop("shaderMode", None)
+    else:
+        # Engine built-in material: it is a custom material authored by the
+        # engine, so point it at the built-in hook sources.
+        lit = bool(material.get("lit", True))
+        material["shaderMode"] = "custom"
+        material["lit"] = lit
+        material["vertexShader"] = "materials/builtin.vert"
+        material["fragmentShader"] = "materials/builtin.frag"
+        material["shaderKey"] = "builtin_lit" if lit else "builtin_unlit"
+        material["shaderPackage"] = "shaders/spv/material/materials.zmat"
 
     return material
 

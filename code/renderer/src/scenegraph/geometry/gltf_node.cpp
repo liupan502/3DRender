@@ -8,6 +8,7 @@
 #include <scenegraph/geometry/gltf_node.h>
 #include <utils/file_helper.h>
 #include <scenegraph/components/mesh.h>
+#include <core/material_package.h>
 #include <scenegraph/components/material.h>
 #include <scenegraph/components/skin.h>
 #include <scenegraph/components/animation/animation_manager.h>
@@ -28,58 +29,70 @@
 
 using namespace zr::sg;
 
+namespace {
+
+bool file_exists(const std::string& relative_path) {
+    std::ifstream input(
+        zr::utils::FileHelper::assert_base_dir + relative_path,
+        std::ios::binary);
+    return input.good();
+}
+
+}  // namespace
+
 GltfNode::GltfNode(const std::string& path, const std::string& material_file_path, const std::string& name) : Node(name) {
     _gltf_data = nullptr;
     _gltf_path=path;
     _base_dir = utils::FileHelper().get_dir_name_from_path(path);
     _is_valid = parse_gltf(path);
     if (_is_valid) {
+        std::string package_path;
         if (!material_file_path.empty()) {
-            std::string full_material_path = _base_dir + material_file_path;
-            if (utils::FileHelper::is_directory(full_material_path)) {
-                apply_material_directory(material_file_path);
-            } else {
-                apply_external_material(material_file_path);
+            package_path = _base_dir + material_file_path;
+            if (utils::FileHelper::is_directory(package_path)) {
+                if (package_path.back() != '/' && package_path.back() != '\\') {
+                    package_path += '/';
+                }
+                package_path += "materials.zmat";
             }
         } else {
-            std::string default_material_dir = _base_dir + "materials";
-            if (utils::FileHelper::is_directory(default_material_dir)) {
-                apply_material_directory("materials");
+            std::string default_package = _base_dir + "materials/materials.zmat";
+            if (file_exists(default_package)) {
+                package_path = default_package;
+            } else if (file_exists(_base_dir + "materials.zmat")) {
+                package_path = _base_dir + "materials.zmat";
             }
+        }
+        if (!package_path.empty()) {
+            apply_material_package(package_path);
         }
     }
     _tex_map.clear();
 }
 
-bool GltfNode::apply_external_material(const std::string& material_path) {
-    std::stringstream ss;
-    ss << _base_dir << material_path;
-    std::string content = utils::FileHelper().load_content(ss.str().c_str());
-    Json::Value root;
-    Json::Reader jr;
-    if (!jr.parse(content, root)) {
+bool GltfNode::apply_material_package(const std::string& package_path) {
+    auto package = core::MaterialPackage::load(package_path);
+    if (!package || !package->valid()) {
+        std::cerr << "material package not found or invalid: "
+                  << package_path << std::endl;
         return false;
     }
-    _material_path = material_path;
 
-    if (root.isObject() && root.isMember("mats") && root["mats"].isArray()) {
-        bool ok = true;
-        auto mats = root["mats"];
-        for (Json::ArrayIndex i = 0; i < mats.size(); i++) {
-            Json::Value json_mat = mats[i];
-            ok = apply_material_entry(json_mat, ss.str()) && ok;
-        }
-        return ok;
+    const Json::Value& mats = package->materials()["materials"];
+    _material_path = package_path;
+
+    bool ok = true;
+    for (Json::ArrayIndex i = 0; i < mats.size(); i++) {
+        Json::Value json_mat = mats[i];
+        ok = apply_material_entry(json_mat, package_path, package) && ok;
     }
-
-    if (root.isObject()) {
-        return apply_material_entry(root, ss.str());
-    }
-
-    return false;
+    return ok;
 }
 
-bool GltfNode::apply_material_entry(Json::Value& json_mat, const std::string& source) {
+bool GltfNode::apply_material_entry(
+        Json::Value& json_mat,
+        const std::string& source,
+        const std::shared_ptr<const core::MaterialPackage>& package) {
     std::string node_name = json_mat.get("name", "").asString();
     if (node_name.empty()) {
         std::vector<std::shared_ptr<sg::Node>> nodes;
@@ -93,7 +106,7 @@ bool GltfNode::apply_material_entry(Json::Value& json_mat, const std::string& so
             if (!mat) {
                 mat = node->add_component<sg::Material>();
             }
-            mat->loadjson(json_mat);
+            mat->loadjson(json_mat, package);
             applied = true;
         }
         if (!applied) {
@@ -114,27 +127,8 @@ bool GltfNode::apply_material_entry(Json::Value& json_mat, const std::string& so
     if (!mat) {
         mat = node->add_component<sg::Material>();
     }
-    mat->loadjson(json_mat);
+    mat->loadjson(json_mat, package);
     return true;
-}
-
-bool GltfNode::apply_material_directory(const std::string& material_dir) {
-    _material_path = material_dir;
-    auto files = utils::FileHelper::list_files(_base_dir + material_dir);
-    bool ok = true;
-    uint32_t applied = 0;
-    for (auto& name : files) {
-        if (name.size() < 4 || name.compare(name.size() - 4, 4, ".mat") != 0) {
-            continue;
-        }
-        std::string material_path = material_dir + "/" + name;
-        ok = apply_external_material(material_path) && ok;
-        applied++;
-    }
-    _material_path = material_dir;
-    std::cout << "applied " << applied << " material files from "
-              << _base_dir << material_dir << std::endl;
-    return ok;
 }
 bool GltfNode::save_external_material() {
     if(_material_path.empty()){

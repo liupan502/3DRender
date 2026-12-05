@@ -54,6 +54,7 @@ add_library(z_renderer
         src/core/command_buffer.cpp
         src/core/command_pool.cpp
         src/core/descriptor.cpp
+        src/core/material_package.cpp
         src/core/framebuffer.cpp
         src/core/texture_cache.cpp
         src/core/image.cpp
