@@ -44,14 +44,23 @@ void FrameGraph::bake() {
         return;
     }
 
+    if (!bake_cpu()) {
+        return;
+    }
+
     create_images(/*swapchain->get_display_image_views().size()*/ 1);
     create_images(/*swapchain->get_display_image_views().size()*/ 1);
-
-    order_passes();
-
-    compute_texture_lifetimes();
 
     _need_bake = false;
+}
+
+bool FrameGraph::bake_cpu() {
+    if (!order_passes()) {
+        return false;
+    }
+
+    compute_texture_lifetimes();
+    return true;
 }
 
 void FrameGraph::execute() {
@@ -166,7 +175,8 @@ void FrameGraph::execute() {
     }
 }
 
-void FrameGraph::order_passes() {
+bool FrameGraph::order_passes() {
+    _ordered_passes.clear();
     std::unordered_map<std::string, std::unordered_set<std::string>> dependencies;
 
     for (auto& pair : _render_pass_map) {
@@ -222,7 +232,12 @@ void FrameGraph::order_passes() {
                 break;
             }
         }
-        assert(found);
+
+        // No pass with zero dependents means the graph contains a cycle.
+        if (!found) {
+            _ordered_passes.clear();
+            return false;
+        }
 
         _ordered_passes.emplace_back(pass_name);
         depended_count_map.erase(pass_name);
@@ -235,6 +250,7 @@ void FrameGraph::order_passes() {
     }
 
     std::reverse(_ordered_passes.begin(), _ordered_passes.end());
+    return true;
 }
 
 void FrameGraph::compute_texture_lifetimes() {

@@ -4,6 +4,7 @@
 
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include "../../component.h"
@@ -35,11 +36,18 @@ namespace zr {
             void pause();
             void stop();
 
+            /// Overrides the wall-clock used for playback timing (tests can
+            /// inject a deterministic clock). Pass an empty function to reset.
+            using TimeProvider = std::function<uint64_t()>;
+            static void set_time_provider(TimeProvider provider);
+
         private:
             virtual void update_when_pausing();
             virtual void update_when_playing(Node* node);
             float get_sec();
+            static uint64_t now_ms();
         private:
+            static TimeProvider _time_provider;
             std::vector<std::shared_ptr<AnimationChannel>> _channels;
             std::string _name;
             AnimationState _state;

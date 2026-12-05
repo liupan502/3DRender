@@ -39,7 +39,7 @@ bool Scene::light_node_changed(std::vector<std::shared_ptr<Node>> pre_nodes,
     }
     for (auto node : cur_nodes) {
         bool find = false;
-        for (auto pre_node : cur_nodes) {
+        for (auto pre_node : pre_nodes) {
             if (node.get() == pre_node.get()) {
                 find = true;
                 break;

@@ -10,3 +10,6 @@
 [submodule "code/third_party/glm"]
 	path = code/third_party/glm
 	url = https://github.com/g-truc/glm.git
+[submodule "code/third_party/googletest"]
+	path = code/third_party/googletest
+	url = https://github.com/google/googletest.git

@@ -56,7 +56,7 @@ void Transform::update_world_transform() {
     auto node = get_node();
     auto parent = node->parent();
 
-    if (node->is_joint() && !parent->is_joint()) {
+    if (parent && node->is_joint() && !parent->is_joint()) {
         _update_world_matrix = false;
         return;
     }

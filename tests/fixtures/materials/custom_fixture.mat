@@ -1,0 +1,30 @@
+{
+  "shaderMode": "custom",
+  "lit": true,
+  "shaderKey": "custom_fixture",
+  "vertexShader": "shaders/materials/custom_lit.vert",
+  "fragmentShader": "shaders/materials/custom_lit.frag",
+  "compiledShaderDir": "fixtures/shaders/spv/material/custom_fixture",
+  "params": [
+    {
+      "name": "tint",
+      "type": "vec4",
+      "offset": 0,
+      "size": 16,
+      "value": [1.0, 0.5, 0.25, 1.0]
+    },
+    {
+      "name": "strength",
+      "type": "float",
+      "offset": 16,
+      "size": 4,
+      "value": [2.0]
+    }
+  ],
+  "textures": [],
+  "pbrParams": [0.1, 0.8, 1.4, 0.0, 0.5],
+  "isTransparent": true,
+  "isEnvironmentEnabled": true,
+  "emissiveColor": [0.1, 0.2, 0.3, 1.0],
+  "baseColorFactor": [0.5, 0.6, 0.7, 1.0]
+}

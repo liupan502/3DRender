@@ -61,10 +61,24 @@ void AnimationChannel::update(uint64_t duration, bool is_looped, Node* node) {
         return;
     }
 
+    if (_input_count == 0 || _output_count == 0) {
+        _is_end = true;
+        return;
+    }
+
     float sec = duration * 1.0f / 1000.0f + _offset;
     float last_time = get_time(_input_count - 1);
     float first_time = get_time(0);
     float time_range = last_time - first_time;
+
+    // A single keyframe (or a zero-length timeline) has no segment to
+    // interpolate; applying it directly also avoids a division by zero.
+    if (_input_count <= 1 || time_range <= 0.0f) {
+        apply(node, get_vals(0));
+        _is_end = true;
+        return;
+    }
+
     if (!is_looped && sec > time_range) {
         sec = time_range;
         _is_end = true;

@@ -188,6 +188,9 @@ namespace zr
             inline std::vector<MaterialTextureSlot>& get_custom_textures() { return _shader_desc.textures; };
             inline std::shared_ptr<core::UniformBuffer> get_custom_param_buf() const { return _custom_param_buf; };
 
+            /// Serialized custom parameter block (same bytes uploaded to the GPU).
+            std::vector<uint8_t> get_custom_param_data() const;
+
             void set_custom_shader(const std::string& vertex_shader_path,
                                    const std::string& fragment_shader_path,
                                    const std::string& shader_key,

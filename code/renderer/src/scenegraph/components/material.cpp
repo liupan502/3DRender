@@ -222,6 +222,10 @@ std::vector<uint8_t> Material::build_custom_param_data() const {
     return data;
 }
 
+std::vector<uint8_t> Material::get_custom_param_data() const {
+    return build_custom_param_data();
+}
+
 bool Material::load_custom_layout(const std::string& compiled_shader_dir) {
     if (compiled_shader_dir.empty()) {
         return false;

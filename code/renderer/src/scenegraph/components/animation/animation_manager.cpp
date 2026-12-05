@@ -11,6 +11,18 @@
 
 using namespace zr::sg;
 
+uint64_t get_now_ms();
+
+Animation::TimeProvider Animation::_time_provider = nullptr;
+
+void Animation::set_time_provider(TimeProvider provider) {
+    _time_provider = std::move(provider);
+}
+
+uint64_t Animation::now_ms() {
+    return _time_provider ? _time_provider() : get_now_ms();
+}
+
 Animation::Animation(const Animation& animation) {
 
     _name = animation._name;
@@ -89,17 +101,17 @@ void Animation::update(Node* node) {
         default:
             break;
     }
-    _pre_ts = get_now_ms();
+    _pre_ts = now_ms();
     return;
 }
 
 void Animation::update_when_pausing() {
-    uint64_t now = get_now_ms();
+    uint64_t now = now_ms();
     _begin_ts += (now - _pre_ts);
 }
 
 void Animation::update_when_playing(Node* node) {
-    uint64_t duration = get_now_ms() - _begin_ts;
+    uint64_t duration = now_ms() - _begin_ts;
     bool has_playing_channel = false;
     for (auto channel : _channels) {
         if (channel->is_end()) {
@@ -114,12 +126,12 @@ void Animation::update_when_playing(Node* node) {
 }
 
 float Animation::get_sec() {
-    return (1.0f * get_now_ms()) / 1000.0f;
+    return (1.0f * now_ms()) / 1000.0f;
 }
 
 void Animation::play(uint32_t start_frame) {
     _state = ANIMATION_STATE_PLAYING;
-    _begin_ts = get_now_ms();
+    _begin_ts = now_ms();
     for (auto channel : _channels) {
         channel->set_offset(start_frame);
     }

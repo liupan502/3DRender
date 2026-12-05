@@ -29,7 +29,15 @@ namespace zr {
             
             void bake();
 
+            /// CPU-only bake phase: orders passes and computes texture lifetimes.
+            /// Returns false if the pass graph contains a cycle.
+            bool bake_cpu();
+
             std::shared_ptr<FgRenderTextureResource> get_tex_res(const std::string& name);
+
+            const std::vector<std::string>& get_ordered_passes() const {
+                return _ordered_passes;
+            }
             bool contains_tex_res(const std::string& name) const;
 
             void execute();
@@ -50,7 +58,7 @@ namespace zr {
 
             protected:
 
-            void order_passes();
+            bool order_passes();
 
             void compute_texture_lifetimes();
 
