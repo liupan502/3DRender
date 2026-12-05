@@ -31,7 +31,8 @@ add_library(hmi3d SHARED
 
 
 
-include_directories(include/renderer/third_party include/renderer hmi_app include/renderer/third_party/jsoncpp)
+include_directories(include/renderer/third_party include/renderer hmi_app include/renderer/third_party/jsoncpp
+    ${CMAKE_CURRENT_LIST_DIR}/../../../../../../../code/third_party/glm)
 
 
 

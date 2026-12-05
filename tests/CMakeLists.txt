@@ -23,6 +23,7 @@ set(ZR_RENDERER_INCLUDE_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/../code/include/renderer/third_party
     ${CMAKE_CURRENT_LIST_DIR}/../code/include/renderer/third_party/jsoncpp
     ${CMAKE_CURRENT_LIST_DIR}/../code/third_party/vma/include
+    ${CMAKE_CURRENT_LIST_DIR}/../code/third_party/glm
 )
 
 enable_testing()

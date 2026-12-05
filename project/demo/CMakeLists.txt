@@ -60,6 +60,7 @@ set(IMGUI_CORE_SOURCES
 include_directories(
     ${RENDERER_PROJECT_DIR}/include/renderer/third_party
     ${RENDERER_PROJECT_DIR}/third_party/vma/include
+    ${RENDERER_PROJECT_DIR}/third_party/glm
     ${RENDERER_PROJECT_DIR}/include/renderer
     ${RENDERER_PROJECT_DIR}/include/renderer/core
     ${RENDERER_PROJECT_DIR}/hmi_app 
