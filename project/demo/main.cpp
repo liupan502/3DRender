@@ -1,4 +1,3 @@
-// #include <QCoreApplication>
 #define _USE_MATH_DEFINES // for C++
 #include <cmath>
 #include <GLFW/glfw3.h>
@@ -450,8 +449,6 @@ void initImgui() {
 
 int main(int argc, char *argv[])
 {
-     // QCoreApplication a(argc, argv);
-
      initWindow();
 
      init_vulkan();

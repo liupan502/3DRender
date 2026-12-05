@@ -33,6 +33,11 @@ add_test(
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/asset_validation.py
             --repo-root ${CMAKE_CURRENT_LIST_DIR}/..
 )
+add_test(
+    NAME no_qt_check
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/no_qt_check.py
+            --repo-root ${CMAKE_CURRENT_LIST_DIR}/..
+)
 
 add_executable(pipeline_key_tests pipeline_key_tests.cpp)
 target_include_directories(pipeline_key_tests PRIVATE ${ZR_RENDERER_INCLUDE_DIRS})
@@ -41,7 +46,7 @@ add_test(NAME pipeline_key_tests COMMAND pipeline_key_tests)
 
 set(ZR_TEST_ASSET_SOURCE_DIR ${CMAKE_CURRENT_BINARY_DIR}/test_assets)
 file(COPY ${CMAKE_CURRENT_LIST_DIR}/../code/shaders DESTINATION ${ZR_TEST_ASSET_SOURCE_DIR})
-file(COPY ${CMAKE_CURRENT_LIST_DIR}/../project/editor/assets/hmi_3d/images DESTINATION ${ZR_TEST_ASSET_SOURCE_DIR})
+file(COPY ${CMAKE_CURRENT_LIST_DIR}/assets/ DESTINATION ${ZR_TEST_ASSET_SOURCE_DIR})
 file(TO_CMAKE_PATH "${ZR_TEST_ASSET_SOURCE_DIR}" ZR_TEST_ASSET_DIR)
 
 add_executable(render_smoke render_smoke.cpp)

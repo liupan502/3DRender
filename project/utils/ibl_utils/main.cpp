@@ -1,5 +1,3 @@
-#include <QCoreApplication>
-
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -129,7 +127,8 @@ void create_prefiltered_cubemap(const std::vector<std::string>& cubemap_paths, f
 
 int main(int argc, char *argv[])
 {
-    QCoreApplication a(argc, argv);
+    (void)argc;
+    (void)argv;
     compute_sh("/home/liup/Downloads/cubemaps/cubemap4.jpg");
     create_dfg_img("/home/liup/Downloads/dfg.png", 512);
     std::vector<std::string> cubemap_paths = {
@@ -154,5 +153,5 @@ int main(int argc, char *argv[])
         create_prefiltered_cubemap(cubemap_paths, roughness, path, 256 / tmp);
         tmp *= 2;
     }
-    return a.exec();
+    return 0;
 }

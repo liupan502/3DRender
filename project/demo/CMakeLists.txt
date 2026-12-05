@@ -8,32 +8,19 @@ if (WIN32)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endif()
 
-project(qt_console LANGUAGES CXX)
+project(zr_demo LANGUAGES CXX)
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
-set(CMAKE_AUTOUIC ON)
-set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTORCC ON)
-
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-set(CMAKE_AUTOUIC ON)
-set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTORCC ON)
 
 add_definitions(-DPLATFORM_GLFW)
 add_compile_options(/FS)
 
 set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
-if(APPLE)
-    #find_package(QT NAMES Qt6 REQUIRED COMPONENTS Core)
-else()
-find_package(Qt5Core)
-endif()
-find_package(Vulkan)
+find_package(Vulkan REQUIRED)
 
 set(RENDERER_PROJECT_DIR ${PROJECT_SOURCE_DIR}/../../code)
 
@@ -79,7 +66,7 @@ include_directories(
     include/renderer/third_party/jsoncpp)
 
 
-add_executable(qt_console
+add_executable(zr_demo
   main.cpp
   jsoncpp/jsoncpp.cpp
   polygon_node.cpp
@@ -88,11 +75,11 @@ add_executable(qt_console
   ${IMGUI_CORE_SOURCES}
 )
 
-#set_property(TARGET qt_console PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+#set_property(TARGET zr_demo PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 if(APPLE)
-target_link_libraries(qt_console  pthread dl z_renderer "-framework Cocoa -framework OpenGL -framework IOKit" glfw)
+target_link_libraries(zr_demo pthread dl z_renderer "-framework Cocoa -framework OpenGL -framework IOKit" glfw)
 elseif(WIN32)
-    target_link_libraries(qt_console Qt5::Core glfw z_renderer)
+    target_link_libraries(zr_demo glfw z_renderer)
 else()
-target_link_libraries(qt_console Qt5::Core glfw pthread dl X11 z_renderer)
+target_link_libraries(zr_demo glfw pthread dl X11 z_renderer)
 endif()

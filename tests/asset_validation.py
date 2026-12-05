@@ -80,8 +80,7 @@ def main() -> int:
     shader_root = repo_root / 'code'
     errors: list[str] = []
     material_paths = sorted(
-        list((repo_root / "code" / "shaders" / "materials").glob("*.mat"))
-        + list((repo_root / "project" / "editor" / "assets").rglob("*.mat"))
+        (repo_root / "code" / "shaders" / "materials").glob("*.mat")
     )
 
     if not material_paths:
