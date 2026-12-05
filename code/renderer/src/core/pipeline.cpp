@@ -450,8 +450,18 @@ std::shared_ptr<DescriptorSet> Pipeline::get_available_desc_set() {
 }
 
 Pipeline::~Pipeline() {
-    vkDestroyPipelineCache(_device->get_device(), _vk_pipeline_cache, nullptr);
-    vkDestroyPipeline(_device->get_device(), _vk_pipeline, nullptr);
+    if (!_device) {
+        return;
+    }
+
+    if (_vk_pipeline_cache != VK_NULL_HANDLE) {
+        vkDestroyPipelineCache(_device->get_device(), _vk_pipeline_cache, nullptr);
+        _vk_pipeline_cache = VK_NULL_HANDLE;
+    }
+    if (_vk_pipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(_device->get_device(), _vk_pipeline, nullptr);
+        _vk_pipeline = VK_NULL_HANDLE;
+    }
 }
 
 PipelineLayout::~PipelineLayout() {
@@ -459,18 +469,23 @@ PipelineLayout::~PipelineLayout() {
 }
 
 uint16_t LightInfo::get_val() {
-    uint16_t val = directional_light_count ;  // max for 5
-    val = val << 3 + point_light_count;      // max for 3
-    val = val << 2 + spot_light_count;       // max for 3
-    val = val << 2 + environment_light_count;// max for 1
+    // Pack the light counts into a stable key:
+    // directional: 3 bits, point: 2 bits, spot: 2 bits, environment: 1 bit.
+    uint16_t val = static_cast<uint16_t>(directional_light_count & 0x7u);
+    val = static_cast<uint16_t>((val << 2) | (point_light_count & 0x3u));
+    val = static_cast<uint16_t>((val << 2) | (spot_light_count & 0x3u));
+    val = static_cast<uint16_t>((val << 1) | (environment_light_count & 0x1u));
     return val;
 }
 
 uint64_t PipelineFeature::get_val() {
     uint64_t val = _light_info.get_val();
-    val = (val << 32) + _material_ability.get_val();
-    val = (val << 4) + static_cast<uint64_t>(_sample_count);
-    val = (val << 8) + _color_attachment_count;
+    val = (val << 32) | static_cast<uint64_t>(_material_ability.get_val());
+    val = (val << 4) | (static_cast<uint64_t>(_sample_count) & 0xFull);
+    val = (val << 8) | (static_cast<uint64_t>(_color_attachment_count) & 0xFFull);
+    if (_custom_shader_desc.is_custom) {
+        val ^= _custom_shader_desc.layout_hash;
+    }
     return val;
 }
 

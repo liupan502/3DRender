@@ -220,7 +220,7 @@ bool VertexAttribute::operator<(const VertexAttribute &other) const {
     if (this->offset < other.offset) {
         return true;
     }
-    else if (this->offset < other.offset) {
+    else if (this->offset > other.offset) {
         return false;
     }
 
