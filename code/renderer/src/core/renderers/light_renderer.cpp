@@ -5,12 +5,22 @@
 #include <core/command_buffer.h>
 #include <scenegraph/scene_graph.h>
 #include <scenegraph/components/skin.h>
+#include <algorithm>
 #include <map>
 
 using namespace zr;
 using namespace zr::core;
 
 extern const unsigned int MAX_UNIFORM_BUFFER_OBJECT_COUNT = 1;
+
+namespace {
+    struct CustomLightGlobals {
+        glm::ivec4 counts;
+        glm::vec4 point_positions[kMaxPointLights];
+        glm::vec4 spot_positions[kMaxSpotLights];
+        glm::vec4 camera_position;
+    };
+}
 
 LightRenderer::LightRenderer() {
 
@@ -19,15 +29,84 @@ LightRenderer::LightRenderer() {
 void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node, 
                                     sg::Scene* scene, std::shared_ptr<core::DescriptorSet> desc_set) {
     std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-    if (!material->get_light_enabled()) {
+    const bool custom_material = material->is_custom();
+
+    if (custom_material) {
+        auto custom_param_buf = material->get_custom_param_buf();
+        if (custom_param_buf) {
+            desc_set->update_desc_set_buffer({custom_param_buf});
+        }
+        for (auto& texture_slot : material->get_custom_textures()) {
+            if (texture_slot.texture) {
+                desc_set->update_desc_set_texture(texture_slot.texture, texture_slot.binding);
+            }
+        }
+        if (!material->get_shader_desc().lit) {
+            return;
+        }
+    }
+    else if (!material->get_light_enabled()) {
         return;
     }
+
     core::LightInfo node_light_info = scene->get_light_info();
 
     auto d_buffers = scene->get_light_manager()->get_directional_light_buffers();
     auto s_buffer = scene->get_light_manager()->get_spot_light_buffer();
     auto p_buffer = scene->get_light_manager()->get_point_light_buffer();
     auto l_buffer = scene->get_light_manager()->get_light_vertex_buffer();
+
+    if (custom_material) {
+        CustomLightGlobals globals{};
+        globals.counts = glm::ivec4(
+            std::min(node_light_info.directional_light_count, kMaxDirectionalLights),
+            std::min(node_light_info.point_light_count, kMaxPointLights),
+            std::min(node_light_info.spot_light_count, kMaxSpotLights),
+            material->get_environment_enabled() && node_light_info.environment_light_count ? 1 : 0);
+
+        auto point_nodes = scene->get_light_manager()->get_point_light_nodes();
+        for (uint32_t i = 0; i < point_nodes.size() && i < kMaxPointLights; ++i) {
+            glm::mat4 world_mat = point_nodes[i]->get_component<sg::Transform>()->get_world_matrix();
+            globals.point_positions[i] = world_mat[3];
+        }
+        auto spot_nodes = scene->get_light_manager()->get_spot_light_nodes();
+        for (uint32_t i = 0; i < spot_nodes.size() && i < kMaxSpotLights; ++i) {
+            glm::mat4 world_mat = spot_nodes[i]->get_component<sg::Transform>()->get_world_matrix();
+            globals.spot_positions[i] = world_mat[3];
+        }
+        auto camera = scene->get_active_camera();
+        if (camera) {
+            globals.camera_position = glm::vec4(camera->get_pos(), 1.0f);
+        }
+
+        _light_counts_buf->update((const uint8_t*)&globals, sizeof(globals));
+        desc_set->update_desc_set_buffer({_light_counts_buf});
+
+        if (d_buffers.size()) {
+            desc_set->update_desc_set_buffer(d_buffers, kMaxDirectionalLights);
+        }
+        if (s_buffer) {
+            desc_set->update_desc_set_buffer({s_buffer});
+        }
+        if (p_buffer) {
+            desc_set->update_desc_set_buffer({p_buffer});
+        }
+
+        if (material->get_environment_enabled() && node_light_info.environment_light_count) {
+            desc_set->update_desc_set_texture(scene->get_light_manager()->get_prefiltered_tex(), 15);
+            desc_set->update_desc_set_texture(scene->get_light_manager()->get_dfg_tex(), 16);
+            auto sh_buf = scene->get_light_manager()->get_sh_buf();
+            if (sh_buf) {
+                desc_set->update_desc_set_buffer({sh_buf});
+            }
+        }
+
+        auto pbr_params_buf = material->get_pbr_params_buf();
+        if (pbr_params_buf) {
+            desc_set->update_desc_set_buffer({pbr_params_buf});
+        }
+        return;
+    }
 
     if (node_light_info.directional_light_count && d_buffers.size()) {
         desc_set->update_desc_set_buffer(d_buffers, node_light_info.directional_light_count);
@@ -47,7 +126,7 @@ void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node,
         auto sh_buf = scene->get_light_manager()->get_sh_buf();
         // std::vector<std::shared_ptr<core::UniformBuffer>>
         if (sh_buf) {
-            desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{sh_buf});
+            desc_set->update_desc_set_buffer({sh_buf});
         }
     }
 
@@ -79,6 +158,8 @@ void LightRenderer::try_init_uniform_buffers() {
 
     _velocity_uniform_buf = std::make_shared<UniformBuffer>(25,
                     sizeof(core::VelocityUniformBufferObject), 500);
+
+    _light_counts_buf = std::make_shared<UniformBuffer>(19, sizeof(CustomLightGlobals));
 }
 
 UniformBufferObject LightRenderer::create_uniform_buffer_obj(std::shared_ptr<sg::Node> node, 
@@ -102,6 +183,18 @@ std::shared_ptr<Pipeline> LightRenderer::get_pipeline(std::shared_ptr<sg::Node> 
             const LightInfo& light_info, rhi::SampleCount sample_count, uint32_t color_attachment_count) {
     std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
     core::LightInfo node_light_info = material->get_ability().enable_light ? light_info : core::LightInfo();
+    if (material->is_custom()) {
+        if (material->get_shader_desc().lit) {
+            node_light_info.directional_light_count = kMaxDirectionalLights;
+            node_light_info.point_light_count = kMaxPointLights;
+            node_light_info.spot_light_count = kMaxSpotLights;
+            node_light_info.environment_light_count =
+                (material->get_environment_enabled() && light_info.environment_light_count > 0) ? 1 : 0;
+        }
+        else {
+            node_light_info = core::LightInfo{};
+        }
+    }
     auto pipeline = get_pipeline_mgr()->get_pipeline(node_light_info, material,
                                                                         node->get_mesh()->get_vtx_attrs(),
                                                                         sample_count, color_attachment_count); 

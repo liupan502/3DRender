@@ -34,6 +34,7 @@ namespace core {
         std::shared_ptr<UniformBuffer> _uniform_buf;
 
         std::shared_ptr<UniformBuffer> _velocity_uniform_buf;
+        std::shared_ptr<UniformBuffer> _light_counts_buf;
 
         glm::mat4 _pre_view_mat;
         glm::mat4 _pre_proj_mat;

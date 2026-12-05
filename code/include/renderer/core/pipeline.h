@@ -20,6 +20,10 @@ namespace zr {
         class Material;
     }
     namespace core {
+        constexpr uint32_t kMaxDirectionalLights = 5;
+        constexpr uint32_t kMaxPointLights = 3;
+        constexpr uint32_t kMaxSpotLights = 3;
+
         class Device;
         class DescriptorSet;
         class FgRenderPass;
@@ -71,6 +75,8 @@ namespace zr {
             inline std::vector<std::vector<sg::VertexAttribute>> get_attrs() const { return _vtx_attrs;};
             inline rhi::SampleCount get_sample_count() const { return _sample_count;};
             inline uint32_t get_color_attachment_count() const { return _color_attachment_count;};
+            inline bool is_custom_shader() const { return _custom_shader_desc.is_custom;};
+            inline const sg::MaterialShaderDesc& get_custom_shader_desc() const { return _custom_shader_desc;};
             uint64_t get_val();
 
             std::vector<std::string> get_defines() const;
@@ -78,6 +84,7 @@ namespace zr {
         private:
             LightInfo _light_info;
             sg::Material::MaterialAbility _material_ability;
+            sg::MaterialShaderDesc _custom_shader_desc;
             std::vector<std::vector<sg::VertexAttribute>> _vtx_attrs;
             rhi::SampleCount _sample_count{rhi::SampleCount::SC_COUNT_1};
             uint32_t _color_attachment_count{1};

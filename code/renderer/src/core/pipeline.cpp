@@ -333,10 +333,27 @@ void BasePipeline::build_rhi_pipeline() {
     auto ability = _feature.get_material_ability();
     const bool use_textured_shader = ability.enable_texture || ability.enable_color;
 
+    std::string vert_path;
+    std::string frag_path;
+    if (_feature.is_custom_shader()) {
+        const auto& shader_desc = _feature.get_custom_shader_desc();
+        std::string shader_dir = shader_desc.compiled_shader_dir;
+        if (shader_dir.empty()) {
+            shader_dir = "shaders/spv/material/" + shader_desc.shader_key;
+        }
+        std::string variant_key = zr::utils::ShaderGenerator::compute_variant_key(_feature);
+        vert_path = shader_dir + "/" + shader_desc.shader_key + ".vert." + variant_key + ".spv";
+        frag_path = shader_dir + "/" + shader_desc.shader_key + ".frag." + variant_key + ".spv";
+    }
+    else {
+        const std::string vert_shader_name = use_textured_shader ? "textured.vert" : "untextured.vert";
+        const std::string frag_shader_name = use_textured_shader ? "textured.frag" : "untextured.frag";
+        vert_path = zr::utils::ShaderGenerator::get_shader_path(vert_shader_name, _feature);
+        frag_path = zr::utils::ShaderGenerator::get_shader_path(frag_shader_name, _feature);
+    }
+
     // shader stages
     {
-        const std::string vert_shader_name = use_textured_shader ? "textured.vert" : "untextured.vert";
-        std::string vert_path = zr::utils::ShaderGenerator::get_shader_path(vert_shader_name, _feature);
         auto spirv = zr::utils::FileHelper().load_content(vert_path.c_str());
         rhi::ShaderModuleCreateInfo ci{};
         ci.type = rhi::ShaderModuleType::SMT_VERTEX;
@@ -346,8 +363,6 @@ void BasePipeline::build_rhi_pipeline() {
         _ci.vertex_shader = rhi::rhi_instance->create_shader_module(ci);
     }
     {
-        const std::string frag_shader_name = use_textured_shader ? "textured.frag" : "untextured.frag";
-        std::string frag_path = zr::utils::ShaderGenerator::get_shader_path(frag_shader_name, _feature);
         auto spirv = zr::utils::FileHelper().load_content(frag_path.c_str());
         rhi::ShaderModuleCreateInfo ci{};
         ci.type = rhi::ShaderModuleType::SMT_FRAGMENT;
@@ -517,6 +532,13 @@ bool PipelineFeature::PipelineFeatureComp::operator()(const PipelineFeature &lhs
         return false;
     }
 
+    if (lhs._custom_shader_desc < rhs._custom_shader_desc) {
+        return true;
+    }
+    else if (rhs._custom_shader_desc < lhs._custom_shader_desc) {
+        return false;
+    }
+
     if (lhs._sample_count < rhs._sample_count) {
         return true;
     }
@@ -553,6 +575,9 @@ PipelineFeature::PipelineFeature(LightInfo light_info, std::shared_ptr<sg::Mater
                             _color_attachment_count(color_attachment_count){
     if (material) {
         _material_ability = material->get_ability();
+        if (material->is_custom()) {
+            _custom_shader_desc = material->get_shader_desc();
+        }
     }
 }
 

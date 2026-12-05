@@ -10,6 +10,15 @@
 #include <fstream>
 #include <cstring>
 #include <cassert>
+#include <algorithm>
+#include <cerrno>
+#if defined(_WIN32)
+#include <windows.h>
+#include <direct.h>
+#elif !defined(PLATFORM_ANDROID)
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
 using namespace zr::utils;
 
 
@@ -20,6 +29,115 @@ std::string FileHelper::assert_base_dir = "";
 
 void FileHelper::set_assert_base_dir(const std::string& dir) {
     FileHelper::assert_base_dir = dir;
+}
+
+bool FileHelper::is_directory(const std::string& path) {
+    std::string full_path = assert_base_dir + path;
+#if defined(_WIN32)
+    for (char& c : full_path) {
+        if (c == '/') {
+            c = '\\';
+        }
+    }
+    DWORD attr = GetFileAttributesA(full_path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES &&
+           (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#elif defined(PLATFORM_ANDROID)
+    AAssetDir* dir = AAssetManager_openDir(asset_mgr, full_path.c_str());
+    if (!dir) {
+        return false;
+    }
+    AAssetDir_close(dir);
+    return true;
+#else
+    struct stat st;
+    return stat(full_path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+bool FileHelper::create_directory(const std::string& path) {
+    std::string full_path = assert_base_dir + path;
+#if defined(_WIN32)
+    for (char& c : full_path) {
+        if (c == '/') {
+            c = '\\';
+        }
+    }
+    if (_mkdir(full_path.c_str()) == 0) {
+        return true;
+    }
+    return errno == EEXIST;
+#elif defined(PLATFORM_ANDROID)
+    (void)full_path;
+    return false;
+#else
+    if (mkdir(full_path.c_str(), 0755) == 0) {
+        return true;
+    }
+    return errno == EEXIST;
+#endif
+}
+
+std::vector<std::string> FileHelper::list_files(const std::string& dir) {
+    std::vector<std::string> files;
+    std::string full_path = assert_base_dir + dir;
+#if defined(_WIN32)
+    for (char& c : full_path) {
+        if (c == '/') {
+            c = '\\';
+        }
+    }
+    std::string pattern = full_path;
+    if (!pattern.empty() && pattern.back() != '\\') {
+        pattern += '\\';
+    }
+    pattern += '*';
+    WIN32_FIND_DATAA find_data;
+    HANDLE handle = FindFirstFileA(pattern.c_str(), &find_data);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return files;
+    }
+    do {
+        if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            continue;
+        }
+        files.emplace_back(find_data.cFileName);
+    } while (FindNextFileA(handle, &find_data));
+    FindClose(handle);
+#elif defined(PLATFORM_ANDROID)
+    AAssetDir* asset_dir = AAssetManager_openDir(asset_mgr, full_path.c_str());
+    if (!asset_dir) {
+        return files;
+    }
+    const char* name = nullptr;
+    while ((name = AAssetDir_getNextFileName(asset_dir)) != nullptr) {
+        files.emplace_back(name);
+    }
+    AAssetDir_close(asset_dir);
+#else
+    DIR* native_dir = opendir(full_path.c_str());
+    if (!native_dir) {
+        return files;
+    }
+    struct dirent* entry = nullptr;
+    while ((entry = readdir(native_dir)) != nullptr) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        std::string file_path = full_path;
+        if (!file_path.empty() && file_path.back() != '/') {
+            file_path += '/';
+        }
+        file_path += entry->d_name;
+        struct stat st;
+        if (stat(file_path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+            files.emplace_back(entry->d_name);
+        }
+    }
+    closedir(native_dir);
+#endif
+    std::sort(files.begin(), files.end());
+    return files;
 }
 
 std::string FileHelper::load_content(const char *path) {

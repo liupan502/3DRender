@@ -8,8 +8,102 @@
 #include <utils/file_helper.h>
 #include <iostream>
 #include <fstream>
+#include <sstream>
+#include <algorithm>
+#include <cstring>
 
 using namespace zr::sg;
+
+namespace {
+    uint64_t fnv1a(const std::string& text, uint64_t hash = 1469598103934665603ull) {
+        for (unsigned char c : text) {
+            hash ^= c;
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+
+    MaterialParamType parse_param_type(const std::string& type) {
+        if (type == "int") return MaterialParamType::Int;
+        if (type == "vec2") return MaterialParamType::Vec2;
+        if (type == "vec3") return MaterialParamType::Vec3;
+        if (type == "vec4") return MaterialParamType::Vec4;
+        if (type == "mat4") return MaterialParamType::Mat4;
+        return MaterialParamType::Float;
+    }
+
+    uint32_t param_size(MaterialParamType type) {
+        switch (type) {
+            case MaterialParamType::Float:
+            case MaterialParamType::Int:
+                return 4;
+            case MaterialParamType::Vec2:
+                return 8;
+            case MaterialParamType::Vec3:
+                return 12;
+            case MaterialParamType::Vec4:
+                return 16;
+            case MaterialParamType::Mat4:
+                return 64;
+            default:
+                return 4;
+        }
+    }
+
+    const char* param_type_name(MaterialParamType type) {
+        switch (type) {
+            case MaterialParamType::Int: return "int";
+            case MaterialParamType::Vec2: return "vec2";
+            case MaterialParamType::Vec3: return "vec3";
+            case MaterialParamType::Vec4: return "vec4";
+            case MaterialParamType::Mat4: return "mat4";
+            default: return "float";
+        }
+    }
+
+    uint32_t param_value_count(MaterialParamType type) {
+        switch (type) {
+            case MaterialParamType::Vec2: return 2;
+            case MaterialParamType::Vec3: return 3;
+            case MaterialParamType::Vec4: return 4;
+            case MaterialParamType::Mat4: return 16;
+            default: return 1;
+        }
+    }
+
+    std::string get_file_stem(const std::string& path) {
+        size_t slash = path.find_last_of("/\\");
+        std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+        size_t dot = name.find_last_of('.');
+        return dot == std::string::npos ? name : name.substr(0, dot);
+    }
+}
+
+bool MaterialShaderDesc::operator<(const MaterialShaderDesc& other) const {
+    if (is_custom != other.is_custom) return is_custom < other.is_custom;
+    if (lit != other.lit) return lit < other.lit;
+    if (shader_key != other.shader_key) return shader_key < other.shader_key;
+    if (compiled_shader_dir != other.compiled_shader_dir) {
+        return compiled_shader_dir < other.compiled_shader_dir;
+    }
+    if (layout_hash != other.layout_hash) return layout_hash < other.layout_hash;
+    if (param_block_size != other.param_block_size) return param_block_size < other.param_block_size;
+
+    if (params.size() != other.params.size()) return params.size() < other.params.size();
+    for (size_t i = 0; i < params.size(); ++i) {
+        if (params[i].name != other.params[i].name) return params[i].name < other.params[i].name;
+        if (params[i].type != other.params[i].type) return params[i].type < other.params[i].type;
+        if (params[i].offset != other.params[i].offset) return params[i].offset < other.params[i].offset;
+        if (params[i].size != other.params[i].size) return params[i].size < other.params[i].size;
+    }
+
+    if (textures.size() != other.textures.size()) return textures.size() < other.textures.size();
+    for (size_t i = 0; i < textures.size(); ++i) {
+        if (textures[i].name != other.textures[i].name) return textures[i].name < other.textures[i].name;
+        if (textures[i].binding != other.textures[i].binding) return textures[i].binding < other.textures[i].binding;
+    }
+    return false;
+}
 
 std::type_index Material::get_type() const
 {
@@ -33,6 +127,140 @@ void Material::update_texture(TextureType type, std::shared_ptr<Texture> tex)
     }
 }
 
+void Material::set_custom_shader(const std::string& vertex_shader_path,
+                                 const std::string& fragment_shader_path,
+                                 const std::string& shader_key,
+                                 const std::string& compiled_shader_dir) {
+    _shader_desc.is_custom = true;
+    _shader_desc.vertex_shader_path = vertex_shader_path;
+    _shader_desc.fragment_shader_path = fragment_shader_path;
+    _shader_desc.shader_key = shader_key;
+    _shader_desc.compiled_shader_dir = compiled_shader_dir;
+    compute_custom_layout_hash();
+}
+
+void Material::add_custom_param(const MaterialParam& param) {
+    _shader_desc.params.emplace_back(param);
+    compute_custom_layout_hash();
+}
+
+void Material::set_custom_texture(const std::string& name, uint32_t binding,
+                                  std::shared_ptr<Texture> texture,
+                                  const std::string& path) {
+    if (binding < 21 || binding > 31) {
+        std::cerr << "custom material texture binding out of range [21, 31]: "
+                  << binding << std::endl;
+        return;
+    }
+    auto it = std::find_if(_shader_desc.textures.begin(), _shader_desc.textures.end(),
+                           [&](const MaterialTextureSlot& slot) {
+                               return slot.name == name;
+                           });
+    if (it == _shader_desc.textures.end()) {
+        _shader_desc.textures.push_back({name, binding, texture, path});
+    } else {
+        it->binding = binding;
+        it->texture = texture;
+        if (!path.empty()) {
+            it->path = path;
+        }
+    }
+    compute_custom_layout_hash();
+}
+
+void Material::set_custom_layout(const std::vector<MaterialParam>& params,
+                                 uint32_t param_block_size) {
+    _shader_desc.params = params;
+    _shader_desc.param_block_size = param_block_size;
+    compute_custom_layout_hash();
+}
+
+void Material::compute_custom_layout_hash() {
+    std::stringstream ss;
+    ss << _shader_desc.shader_key << "|" << (_shader_desc.lit ? 1 : 0)
+       << "|" << _shader_desc.param_block_size;
+    for (const auto& param : _shader_desc.params) {
+        ss << "|p:" << param.name << ":" << static_cast<int>(param.type)
+           << ":" << param.offset << ":" << param.size;
+    }
+    for (const auto& texture : _shader_desc.textures) {
+        ss << "|t:" << texture.name << ":" << texture.binding;
+    }
+    _shader_desc.layout_hash = fnv1a(ss.str());
+}
+
+std::vector<uint8_t> Material::build_custom_param_data() const {
+    std::vector<uint8_t> data(_shader_desc.param_block_size, 0);
+    for (const auto& param : _shader_desc.params) {
+        if (param.offset + param.size > data.size()) {
+            continue;
+        }
+        uint8_t* dst = data.data() + param.offset;
+        switch (param.type) {
+            case MaterialParamType::Int: {
+                int32_t value = static_cast<int32_t>(param.values[0]);
+                memcpy(dst, &value, sizeof(value));
+                break;
+            }
+            case MaterialParamType::Float:
+                memcpy(dst, &param.values[0], sizeof(float));
+                break;
+            case MaterialParamType::Vec2:
+                memcpy(dst, param.values.data(), sizeof(float) * 2);
+                break;
+            case MaterialParamType::Vec3:
+                memcpy(dst, param.values.data(), sizeof(float) * 3);
+                break;
+            case MaterialParamType::Vec4:
+                memcpy(dst, param.values.data(), sizeof(float) * 4);
+                break;
+            case MaterialParamType::Mat4:
+                memcpy(dst, param.values.data(), sizeof(float) * 16);
+                break;
+        }
+    }
+    return data;
+}
+
+bool Material::load_custom_layout(const std::string& compiled_shader_dir) {
+    if (compiled_shader_dir.empty()) {
+        return false;
+    }
+
+    std::string path = compiled_shader_dir + "/layout.json";
+    std::string full_path = utils::FileHelper::assert_base_dir + path;
+#ifdef WIN32
+    for (char& c : full_path) {
+        if (c == '/') c = '\\';
+    }
+#endif
+    std::ifstream input(full_path);
+    if (!input.is_open()) {
+        return false;
+    }
+
+    Json::Value layout;
+    Json::Reader reader;
+    if (!reader.parse(input, layout)) {
+        return false;
+    }
+
+    _shader_desc.param_block_size = layout.get("paramBlockSize", _shader_desc.param_block_size).asUInt();
+    auto layout_params = layout.get("params", Json::Value(Json::arrayValue));
+    for (const auto& json_param : layout_params) {
+        std::string name = json_param.get("name", "").asString();
+        auto it = std::find_if(_shader_desc.params.begin(), _shader_desc.params.end(),
+                               [&](const MaterialParam& param) { return param.name == name; });
+        if (it == _shader_desc.params.end()) {
+            continue;
+        }
+        it->offset = json_param.get("offset", it->offset).asUInt();
+        it->size = json_param.get("size", it->size).asUInt();
+    }
+    compute_custom_layout_hash();
+    return true;
+}
+
 void Material::upload_data()
 {
 
@@ -52,6 +280,21 @@ void Material::upload_data()
         _material_frag_uniform_buf = std::make_shared<core::UniformBuffer>(18,
                                                                            sizeof(FragmentUniformBufferObject));
         _material_frag_uniform_buf->update((uint8_t *)(&_frag_uniform_buf_obj), sizeof(_frag_uniform_buf_obj));
+    }
+
+    if (_shader_desc.is_custom && _shader_desc.param_block_size > 0 && !_custom_param_buf)
+    {
+        _custom_param_buf = std::make_shared<core::UniformBuffer>(20, _shader_desc.param_block_size);
+        auto data = build_custom_param_data();
+        _custom_param_buf->update(data.data(), data.size());
+    }
+
+    for (auto& texture_slot : _shader_desc.textures)
+    {
+        if (texture_slot.texture)
+        {
+            texture_slot.texture->upload_data();
+        }
     }
 
     if (_has_uploaded)
@@ -74,6 +317,12 @@ void Material::update()
     {
         _material_frag_uniform_buf->update((uint8_t *)(&_frag_uniform_buf_obj),
                                            sizeof(_frag_uniform_buf_obj));
+    }
+
+    if (_custom_param_buf)
+    {
+        auto data = build_custom_param_data();
+        _custom_param_buf->update(data.data(), data.size());
     }
 }
 
@@ -243,10 +492,140 @@ Json::Value Material::tojson()
     base_color.append(base_color_factor.z);
     base_color.append(base_color_factor.w);
     mat["baseColorFactor"] = base_color;
+
+    if (_shader_desc.is_custom)
+    {
+        mat["shaderMode"] = "custom";
+        mat["lit"] = _shader_desc.lit;
+        if (!_shader_desc.vertex_shader_path.empty())
+        {
+            mat["vertexShader"] = _shader_desc.vertex_shader_path;
+        }
+        if (!_shader_desc.fragment_shader_path.empty())
+        {
+            mat["fragmentShader"] = _shader_desc.fragment_shader_path;
+        }
+        if (!_shader_desc.shader_key.empty())
+        {
+            mat["shaderKey"] = _shader_desc.shader_key;
+        }
+        if (!_shader_desc.compiled_shader_dir.empty())
+        {
+            mat["compiledShaderDir"] = _shader_desc.compiled_shader_dir;
+        }
+
+        Json::Value params(Json::arrayValue);
+        for (const auto& param : _shader_desc.params)
+        {
+            Json::Value json_param(Json::objectValue);
+            json_param["name"] = param.name;
+            json_param["type"] = param_type_name(param.type);
+            json_param["offset"] = param.offset;
+            json_param["size"] = param.size;
+            Json::Value values(Json::arrayValue);
+            uint32_t value_count = param_value_count(param.type);
+            for (uint32_t i = 0; i < value_count; ++i)
+            {
+                values.append(param.values[i]);
+            }
+            json_param["value"] = values;
+            params.append(json_param);
+        }
+        mat["params"] = params;
+
+        Json::Value textures(Json::arrayValue);
+        for (const auto& texture : _shader_desc.textures)
+        {
+            Json::Value json_texture(Json::objectValue);
+            json_texture["name"] = texture.name;
+            json_texture["binding"] = texture.binding;
+            if (!texture.path.empty())
+            {
+                json_texture["path"] = texture.path;
+            }
+            textures.append(json_texture);
+        }
+        mat["textures"] = textures;
+    }
+
     return mat;
 }
 void Material::loadjson(Json::Value &json_mat)
 {
+    auto shader_mode = json_mat.get("shaderMode", "").asString();
+    bool is_custom_shader = shader_mode == "custom";
+    if (!is_custom_shader && shader_mode != "builtin")
+    {
+        is_custom_shader = json_mat.isMember("vertexShader") ||
+                           json_mat.isMember("fragmentShader");
+    }
+    if (!is_custom_shader)
+    {
+        _shader_desc = MaterialShaderDesc{};
+    }
+    else
+    {
+        std::string fallback_shader_key = _shader_desc.shader_key;
+        _shader_desc = MaterialShaderDesc{};
+        _shader_desc.shader_key = fallback_shader_key;
+        _shader_desc.is_custom = true;
+        _shader_desc.lit = json_mat.get("lit", true).asBool();
+        _shader_desc.vertex_shader_path = json_mat.get("vertexShader", "").asString();
+        _shader_desc.fragment_shader_path = json_mat.get("fragmentShader", "").asString();
+        _shader_desc.compiled_shader_dir = json_mat.get("compiledShaderDir", "").asString();
+        std::string shader_key = json_mat.get("shaderKey", "").asString();
+        if (!shader_key.empty())
+        {
+            _shader_desc.shader_key = shader_key;
+        }
+        set_light_enabled(_shader_desc.lit);
+
+        _shader_desc.params.clear();
+        auto json_params = json_mat.get("params", Json::Value(Json::arrayValue));
+        for (const auto& json_param : json_params)
+        {
+            MaterialParam param;
+            param.name = json_param.get("name", "").asString();
+            param.type = parse_param_type(json_param.get("type", "float").asString());
+            param.offset = json_param.get("offset", 0).asUInt();
+            param.size = json_param.get("size", param_size(param.type)).asUInt();
+            auto values = json_param.get("value", Json::Value(Json::arrayValue));
+            for (Json::ArrayIndex i = 0; i < values.size() && i < param.values.size(); ++i)
+            {
+                param.values[i] = values[i].asFloat();
+            }
+            if (param.size == 0)
+            {
+                param.size = param_size(param.type);
+            }
+            _shader_desc.params.emplace_back(param);
+        }
+
+        _shader_desc.textures.clear();
+        auto json_textures = json_mat.get("textures", Json::Value(Json::arrayValue));
+        for (const auto& json_texture : json_textures)
+        {
+            std::string name = json_texture.get("name", "").asString();
+            uint32_t binding = json_texture.get("binding", 21).asUInt();
+            std::string path = json_texture.get("path", "").asString();
+            std::shared_ptr<Texture> texture;
+            if (!path.empty())
+            {
+                texture = std::make_shared<SingleLayerTexture>(path);
+            }
+            set_custom_texture(name, binding, texture, path);
+        }
+
+        if (_shader_desc.compiled_shader_dir.empty() &&
+            !_shader_desc.shader_key.empty())
+        {
+            _shader_desc.compiled_shader_dir =
+                "shaders/spv/material/" + _shader_desc.shader_key;
+        }
+        load_custom_layout(_shader_desc.compiled_shader_dir);
+        compute_custom_layout_hash();
+    }
+
     auto json_pbr_params = json_mat.get("pbrParams", Json::Value::null);
     if (json_pbr_params != Json::Value::null)
     {
@@ -297,7 +676,21 @@ bool Material::load(const std::string &path)
     Json::Reader jr;
     if (jr.parse(content, json_mat))
     {
+        _shader_desc.shader_key = get_file_stem(path);
         loadjson(json_mat);
+        if (_shader_desc.is_custom)
+        {
+            if (_shader_desc.shader_key.empty())
+            {
+                _shader_desc.shader_key = get_file_stem(path);
+            }
+            if (_shader_desc.compiled_shader_dir.empty())
+            {
+                _shader_desc.compiled_shader_dir = "shaders/spv/material/" + _shader_desc.shader_key;
+            }
+            load_custom_layout(_shader_desc.compiled_shader_dir);
+            compute_custom_layout_hash();
+        }
         return true;
     }
     return false;

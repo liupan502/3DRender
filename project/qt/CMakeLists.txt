@@ -49,6 +49,12 @@ include_directories(${PROJECT_SOURCE_DIR}/include)
 
 ADD_SUBDIRECTORY(${RENDERER_PROJECT_DIR}/renderer z_renderer)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/MaterialShaders.cmake)
+zr_add_material_shaders(material_shaders
+    "${RENDERER_PROJECT_DIR}/shaders"
+    "${RENDERER_PROJECT_DIR}"
+    "${RENDERER_PROJECT_DIR}/shaders/materials")
+
 #imgui
 set(IMGUI_DIR ${RENDERER_PROJECT_DIR}/third_party/imgui)
 

@@ -7,6 +7,7 @@
 #include "scenegraph/components/mesh.h"
 #include <string>
 #include <map>
+#include <json/json.h>
 #include "cgltf/cgltf.h"
 
 
@@ -55,6 +56,9 @@ namespace zr{
             std::shared_ptr<sg::Texture> get_texture(cgltf_texture* gltf_tex);
 
             bool apply_external_material(const std::string& material_path);
+            bool apply_material_directory(const std::string& material_dir);
+            bool apply_material_entry(Json::Value& json_mat,
+                                      const std::string& source);
 
 
 

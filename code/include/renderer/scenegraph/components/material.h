@@ -6,6 +6,9 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <array>
+#include <cstdint>
+#include <string>
 #include <string.h>
 #include <scenegraph/component.h>
 #include "texture.h"
@@ -22,6 +25,48 @@ namespace zr
 
     namespace sg
     {
+        enum class MaterialParamType : uint8_t
+        {
+            Float,
+            Int,
+            Vec2,
+            Vec3,
+            Vec4,
+            Mat4
+        };
+
+        struct MaterialParam
+        {
+            std::string name;
+            MaterialParamType type{MaterialParamType::Float};
+            uint32_t offset{0};
+            uint32_t size{0};
+            std::array<float, 16> values{};
+        };
+
+        struct MaterialTextureSlot
+        {
+            std::string name;
+            uint32_t binding{0};
+            std::shared_ptr<Texture> texture;
+            std::string path;
+        };
+
+        struct MaterialShaderDesc
+        {
+            bool is_custom{false};
+            bool lit{true};
+            std::string shader_key;
+            std::string vertex_shader_path;
+            std::string fragment_shader_path;
+            std::string compiled_shader_dir;
+            uint32_t param_block_size{0};
+            uint64_t layout_hash{0};
+            std::vector<MaterialParam> params;
+            std::vector<MaterialTextureSlot> textures;
+
+            bool operator<(const MaterialShaderDesc& other) const;
+        };
 
         class Material : public Component
         {
@@ -138,6 +183,22 @@ namespace zr
 
             inline MaterialAbility get_ability() const { return _ability; };
 
+            inline bool is_custom() const { return _shader_desc.is_custom; };
+            inline const MaterialShaderDesc& get_shader_desc() const { return _shader_desc; };
+            inline std::vector<MaterialTextureSlot>& get_custom_textures() { return _shader_desc.textures; };
+            inline std::shared_ptr<core::UniformBuffer> get_custom_param_buf() const { return _custom_param_buf; };
+
+            void set_custom_shader(const std::string& vertex_shader_path,
+                                   const std::string& fragment_shader_path,
+                                   const std::string& shader_key,
+                                   const std::string& compiled_shader_dir);
+            void add_custom_param(const MaterialParam& param);
+            void set_custom_texture(const std::string& name, uint32_t binding,
+                                    std::shared_ptr<Texture> texture,
+                                    const std::string& path = "");
+            void set_custom_layout(const std::vector<MaterialParam>& params,
+                                   uint32_t param_block_size);
+
             inline std::shared_ptr<zr::core::UniformBuffer> get_pbr_params_buf() { return _pbr_params_buf; };
             inline PbrParams get_pbr_params() const { return _pbr_params; };
             void set_pbr_params(PbrParams params);
@@ -178,10 +239,17 @@ namespace zr
             void loadjson(Json::Value& json);
 
         private:
+            void compute_custom_layout_hash();
+            std::vector<uint8_t> build_custom_param_data() const;
+            bool load_custom_layout(const std::string& compiled_shader_dir);
+
             std::map<TextureType, std::shared_ptr<Texture>> _texs;
             MaterialAbility _ability;
             PbrParams _pbr_params;
             std::shared_ptr<zr::core::UniformBuffer> _pbr_params_buf;
+
+            MaterialShaderDesc _shader_desc;
+            std::shared_ptr<core::UniformBuffer> _custom_param_buf;
 
             std::shared_ptr<core::UniformBuffer> _material_frag_uniform_buf;
 

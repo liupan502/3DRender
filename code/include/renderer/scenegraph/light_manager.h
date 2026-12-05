@@ -40,6 +40,8 @@ namespace zr{
             inline std::shared_ptr<core::UniformBuffer> get_spot_light_buffer() { return _spot_light_infos_buffer;};
             inline std::shared_ptr<core::UniformBuffer> get_light_vertex_buffer() { return _light_vertex_info_buffer;};
             inline std::shared_ptr<core::UniformBuffer> get_sh_buf() { return _sh_buf; };
+            inline const std::vector<std::shared_ptr<Node>>& get_point_light_nodes() const { return _point_light_nodes; };
+            inline const std::vector<std::shared_ptr<Node>>& get_spot_light_nodes() const { return _spot_light_nodes; };
         private:
             void update_directional(glm::mat4 view_mat);
             void update_spot(glm::mat4 view_mat);
