@@ -8,6 +8,7 @@
 #include <sstream>
 #include <vector>
 #include <fstream>
+#include <filesystem>
 #include <cstring>
 #include <cassert>
 #include <algorithm>
@@ -140,50 +141,77 @@ std::vector<std::string> FileHelper::list_files(const std::string& dir) {
     return files;
 }
 
-std::string FileHelper::load_content(const char *path) {
-    std::stringstream ss;
-    ss << assert_base_dir << path;
+bool FileHelper::try_load_content(const std::string& path, std::string& out) {
+    out.clear();
+    const std::string full_path = assert_base_dir + path;
 #ifdef PLATFORM_ANDROID
     AAsset* asset = AAssetManager_open(asset_mgr,
-                                       ss.str().c_str(),
+                                       full_path.c_str(),
                                        AASSET_MODE_BUFFER);
-    uint32_t  buf_len = AAsset_getLength(asset);
-    char *buf = new char[buf_len];
-    memset(buf, 0, sizeof(char) * buf_len);
-    AAsset_read(asset, buf, buf_len);
-    AAsset_close(asset);
-    
-#else
-#ifdef WIN32
-    std::string path_t = ss.str();
-    // ��б���滻Ϊ��б��
-    for (char& c : path_t) {
-        if (c == '/') {
-            c = '\\';
+    if (!asset) {
+        return false;
+    }
+    const off_t buf_len = AAsset_getLength(asset);
+    if (buf_len < 0) {
+        AAsset_close(asset);
+        return false;
+    }
+    out.resize(static_cast<size_t>(buf_len));
+    if (buf_len > 0) {
+        const int read = AAsset_read(asset, out.data(), buf_len);
+        if (read < 0) {
+            AAsset_close(asset);
+            out.clear();
+            return false;
         }
     }
-    FILE* f = fopen(path_t.c_str(), "rb");
-
+    AAsset_close(asset);
+    return true;
 #else
-    FILE* f = fopen(ss.str().c_str(), "rb");
-#endif
-    
-    if (!f) {
-        assert(false);
+    std::ifstream file;
+#ifdef _WIN32
+    const int wlen = MultiByteToWideChar(CP_UTF8, 0, full_path.c_str(), -1, nullptr, 0);
+    if (wlen <= 0) {
+        return false;
     }
-    auto start_pos = ftell(f);
-    fseek(f, 0, SEEK_END);
-    auto end_pos = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    uint32_t buf_len = end_pos - start_pos;
-    char *buf = new char[buf_len];
-    memset(buf, 0, sizeof(char) * buf_len);
-    fread(buf, sizeof(char), buf_len, f);
-    fclose(f);
+    std::wstring wide_path(static_cast<size_t>(wlen), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, 0, full_path.c_str(), -1,
+                            wide_path.data(), wlen) <= 0) {
+        return false;
+    }
+    wide_path.resize(static_cast<size_t>(wlen - 1));
+    file.open(std::filesystem::path(wide_path), std::ios::binary);
+#else
+    file.open(std::filesystem::path(full_path), std::ios::binary);
 #endif
-    std::string tmp((const char*) buf, buf_len);
-    delete [] buf;
-    return tmp;
+    if (!file.is_open()) {
+        return false;
+    }
+    file.seekg(0, std::ios::end);
+    const std::streamoff size = file.tellg();
+    if (size < 0) {
+        return false;
+    }
+    file.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(size));
+    if (size > 0) {
+        file.read(out.data(), size);
+        if (!file) {
+            out.clear();
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
+std::string FileHelper::load_content(const char *path) {
+    std::string out;
+    if (!path) {
+        return out;
+    }
+    try_load_content(path, out);
+    return out;
 }
 
 std::vector<std::string> FileHelper::get_lines_from_file(const char *file_path) {

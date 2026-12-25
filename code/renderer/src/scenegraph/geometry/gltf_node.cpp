@@ -12,6 +12,7 @@
 #include <scenegraph/components/material.h>
 #include <scenegraph/components/skin.h>
 #include <scenegraph/components/animation/animation_manager.h>
+#include <scenegraph/components/texture.h>
 
 #ifndef CGLTF_IMPLEMENTATION
 #define CGLTF_IMPLEMENTATION
@@ -26,16 +27,121 @@
 #include <functional>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <vector>
 
 using namespace zr::sg;
 
 namespace {
 
 bool file_exists(const std::string& relative_path) {
-    std::ifstream input(
-        zr::utils::FileHelper::assert_base_dir + relative_path,
-        std::ios::binary);
-    return input.good();
+    std::string content;
+    return zr::utils::FileHelper::try_load_content(relative_path, content);
+}
+
+const char* cgltf_result_name(cgltf_result result) {
+    switch (result) {
+        case cgltf_result_success: return "success";
+        case cgltf_result_data_too_short: return "data_too_short";
+        case cgltf_result_unknown_format: return "unknown_format";
+        case cgltf_result_invalid_json: return "invalid_json";
+        case cgltf_result_invalid_gltf: return "invalid_gltf";
+        case cgltf_result_invalid_options: return "invalid_options";
+        case cgltf_result_file_not_found: return "file_not_found";
+        case cgltf_result_io_error: return "io_error";
+        case cgltf_result_out_of_memory: return "out_of_memory";
+        case cgltf_result_legacy_gltf: return "legacy_gltf";
+        default: return "unknown";
+    }
+}
+
+cgltf_result cgltf_read_file(const cgltf_memory_options*,
+                             const cgltf_file_options*,
+                             const char* path,
+                             cgltf_size* size,
+                             void** data) {
+    std::string content;
+    if (!zr::utils::FileHelper::try_load_content(path ? path : "", content)) {
+        *size = 0;
+        *data = nullptr;
+        return cgltf_result_file_not_found;
+    }
+    void* memory = std::malloc(content.size() ? content.size() : 1);
+    if (!memory) {
+        *size = 0;
+        *data = nullptr;
+        return cgltf_result_out_of_memory;
+    }
+    if (!content.empty()) {
+        std::memcpy(memory, content.data(), content.size());
+    }
+    *size = content.size();
+    *data = memory;
+    return cgltf_result_success;
+}
+
+void cgltf_release_file(const cgltf_memory_options*,
+                        const cgltf_file_options*,
+                        void* data) {
+    std::free(data);
+}
+
+int base64_value(char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+bool decode_base64(const char* input, size_t length, std::vector<unsigned char>& out) {
+    out.clear();
+    out.reserve((length / 4) * 3);
+    int buffer = 0;
+    int bits = 0;
+    for (size_t i = 0; i < length; ++i) {
+        const char c = input[i];
+        if (c == '=') {
+            break;
+        }
+        const int value = base64_value(c);
+        if (value < 0) {
+            if (c == '\n' || c == '\r' || c == ' ' || c == '\t') {
+                continue;
+            }
+            return false;
+        }
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(static_cast<unsigned char>((buffer >> bits) & 0xFF));
+        }
+    }
+    return true;
+}
+
+bool is_unsupported_required_extension(const char* extension) {
+    static const char* kUnsupported[] = {
+        "KHR_draco_mesh_compression",
+        "EXT_meshopt_compression",
+        "KHR_texture_basisu",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization",
+    };
+    if (!extension) {
+        return false;
+    }
+    for (const char* name : kUnsupported) {
+        if (std::strcmp(extension, name) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -45,6 +151,13 @@ GltfNode::GltfNode(const std::string& path, const std::string& material_file_pat
     _gltf_path=path;
     _base_dir = utils::FileHelper().get_dir_name_from_path(path);
     _is_valid = parse_gltf(path);
+    if (!_is_valid) {
+        std::cerr << "GltfNode failed to load " << path;
+        if (!_error.empty()) {
+            std::cerr << ": " << _error;
+        }
+        std::cerr << std::endl;
+    }
     if (_is_valid) {
         std::string package_path;
         if (!material_file_path.empty()) {
@@ -232,6 +345,24 @@ GltfNode::~GltfNode() {
 }
 
 bool GltfNode::parse_attribute(const cgltf_attribute& attribute, std::shared_ptr<Mesh> sg_mesh) {
+    const cgltf_accessor* accessor = attribute.data;
+    if (!accessor) {
+        return true;
+    }
+    if (attribute.type == cgltf_attribute_type_color &&
+        (accessor->component_type != cgltf_component_type_r_32f ||
+         accessor->type != cgltf_type_vec4)) {
+        // Normalized/integer vertex colors need a dedicated vertex format and
+        // are skipped until that conversion path exists.
+        return true;
+    }
+    if ((attribute.type == cgltf_attribute_type_position ||
+         attribute.type == cgltf_attribute_type_normal ||
+         attribute.type == cgltf_attribute_type_texcoord) &&
+        accessor->component_type != cgltf_component_type_r_32f) {
+        // Quantized attributes are not yet converted to engine float layouts.
+        return true;
+    }
     rhi::VertexAttribute sg_attri_type;
     switch(attribute.type) {
         case cgltf_attribute_type_position:
@@ -241,9 +372,24 @@ bool GltfNode::parse_attribute(const cgltf_attribute& attribute, std::shared_ptr
             sg_attri_type = rhi::VertexAttribute::Normal;
             break;
         case cgltf_attribute_type_texcoord:
+            if (attribute.index != 0) {
+                return true;
+            }
             sg_attri_type = rhi::VertexAttribute::UV;
             break;
+        case cgltf_attribute_type_color:
+            if (attribute.index != 0) {
+                return true;
+            }
+            sg_attri_type = rhi::VertexAttribute::Color;
+            break;
+        case cgltf_attribute_type_tangent:
+            // Tangents are not consumed by the built-in material shader.
+            return true;
         case cgltf_attribute_type_joints:
+            if (attribute.index != 0) {
+                return true;
+            }
             if (attribute.data->component_type == cgltf_component_type_r_8u) {
                 sg_attri_type = rhi::VertexAttribute::Joint8;
             }
@@ -252,6 +398,9 @@ bool GltfNode::parse_attribute(const cgltf_attribute& attribute, std::shared_ptr
             }
             break;
         case cgltf_attribute_type_weights:
+            if (attribute.index != 0) {
+                return true;
+            }
             sg_attri_type = rhi::VertexAttribute::Weight;
             break;
         default:
@@ -275,105 +424,444 @@ bool GltfNode::parse_attribute(const cgltf_attribute& attribute, std::shared_ptr
     return true;
 }
 
-const std::string& GltfNode::get_uri_data(const std::string& uri) {
-    if (_external_data_map.find(uri) == _external_data_map.end()) {
-        std::stringstream ss;
-        ss.str("");
-        ss << _base_dir << uri;
-        _external_data_map.insert(std::make_pair(uri,
-                                                 utils::FileHelper().load_content(ss.str().c_str())));
+const uint8_t* GltfNode::buffer_data(const cgltf_buffer* buffer) const {
+    if (!buffer || !buffer->data) {
+        return nullptr;
     }
-    return _external_data_map[uri];
+    return static_cast<const uint8_t*>(buffer->data);
 }
 
 StaticMesh::MeshBuffer GltfNode::get_mesh_buffer(const cgltf_buffer_view *buf_view) {
-    const std::string& buffer_data = get_uri_data(buf_view->buffer->uri);
-
-    StaticMesh::MeshBuffer mesh_buf;
-    mesh_buf.len = buf_view->size;
-    mesh_buf.ptr = buffer_data.c_str() + buf_view->offset;
+    StaticMesh::MeshBuffer mesh_buf{};
+    if (!buf_view || !buf_view->buffer) {
+        return mesh_buf;
+    }
+    const uint8_t* data = buffer_data(buf_view->buffer);
+    if (!data || buf_view->offset + buf_view->size > buf_view->buffer->size) {
+        return mesh_buf;
+    }
+    mesh_buf.len = static_cast<uint32_t>(buf_view->size);
+    mesh_buf.ptr = reinterpret_cast<const char*>(data + buf_view->offset);
     return mesh_buf;
 }
 
+std::shared_ptr<Texture> GltfNode::get_fallback_texture() {
+    if (!_fallback_texture) {
+        auto texture = std::make_shared<SingleLayerTexture>(
+            1, 1, 1, rhi::ColorFormat::R8G8B8A8_SRGB,
+            rhi::TextureType::Texture2D, 1, 1, nullptr, true);
+        const unsigned char white_pixel[4] = {255, 255, 255, 255};
+        texture->update_content(white_pixel, 4, 0, 0, 4);
+        _fallback_texture = texture;
+    }
+    return _fallback_texture;
+}
+
+void GltfNode::register_skin_node(const cgltf_node* gltf_node,
+                                  const std::shared_ptr<sg::Node>& renderable_node) {
+    if (!gltf_node || !gltf_node->skin || !renderable_node || !_gltf_data) {
+        return;
+    }
+    for (uint32_t i = 0; i < _gltf_data->skins_count; ++i) {
+        if (&_gltf_data->skins[i] == gltf_node->skin) {
+            if (i < _skin_nodes_arr.size()) {
+                _skin_nodes_arr[i].emplace_back(renderable_node);
+            }
+            return;
+        }
+    }
+}
+
+bool GltfNode::append_synthetic_attribute(std::shared_ptr<StaticMesh> sg_mesh,
+                                          VertexAttribute attribute,
+                                          uint32_t vertex_count,
+                                          const float* values,
+                                          uint32_t value_count) {
+    if (!sg_mesh || !values || value_count == 0 || vertex_count == 0) {
+        return false;
+    }
+    const uint32_t stride = value_count * sizeof(float);
+    attribute.stride = stride;
+    attribute.offset = 0;
+    auto data = std::make_shared<std::vector<uint8_t>>(
+        static_cast<size_t>(stride) * vertex_count, 0);
+    for (uint32_t i = 0; i < vertex_count; ++i) {
+        std::memcpy(data->data() + static_cast<size_t>(i) * stride,
+                    values, stride);
+    }
+    _owned_buffers.emplace_back(data);
+    _vertex_attrs.emplace_back(std::vector<VertexAttribute>{attribute});
+    sg_mesh->add_vtx_mesh_buffer(StaticMesh::MeshBuffer{
+        reinterpret_cast<const char*>(data->data()),
+        static_cast<uint32_t>(data->size())});
+    return true;
+}
+
 bool GltfNode::try_parse_mesh(const cgltf_node *gltf_node, std::shared_ptr<Node> sg_node) {
-    const cgltf_mesh* mesh = gltf_node->mesh;
+    const cgltf_mesh* mesh = gltf_node ? gltf_node->mesh : nullptr;
     if (!mesh) {
         return true;
     }
-    _buf_view_idx_map.clear();
-    _vertex_attrs.clear();
-
-    std::shared_ptr<StaticMesh> sg_mesh = sg_node->add_component<StaticMesh>();
-    assert(mesh->primitives_count == 1);
-    _cgltf_indice.clear();
-    for (uint32_t i = 0; i < mesh->primitives_count; i++) {
-        for (uint32_t j = 0; j < mesh->primitives[i].attributes_count; j++) {
-            parse_attribute(mesh->primitives[i].attributes[j], sg_mesh);
-        }
-        assert(mesh->primitives[i].indices != nullptr);
-        _cgltf_indice.emplace_back(mesh->primitives[i].indices);
-        try_parse_material(mesh->primitives[i].material, sg_node);
+    if (mesh->primitives_count == 0 || !mesh->primitives) {
+        _error = "mesh has no primitives";
+        return false;
     }
 
-    add_vtx_bufs(sg_mesh);
+    auto parse_primitive = [&](const cgltf_primitive& primitive,
+                               uint32_t primitive_index,
+                               const std::shared_ptr<Node>& target) -> bool {
+        const cgltf_primitive_type mode = primitive.type;
+        if (mode != cgltf_primitive_type_triangles &&
+            mode != cgltf_primitive_type_triangle_strip &&
+            mode != cgltf_primitive_type_triangle_fan) {
+            // Points and lines are not supported by the current triangle
+            // rasterization pipeline; skip them instead of rejecting a model
+            // that also contains renderable triangles.
+            return true;
+        }
+        _buf_view_idx_map.clear();
+        _vertex_attrs.clear();
+        _cgltf_indice.clear();
 
-    StaticMesh::MeshBuffer indice_mesh_buf = get_mesh_buffer(_cgltf_indice[0]->buffer_view);
-    sg_mesh->set_indice_mesh_buffer(indice_mesh_buf);
-    sg_mesh->set_indice_count(_cgltf_indice[0]->count);
-    sg_mesh->set_vtx_attrs(_vertex_attrs);
+        auto sg_mesh = target->add_component<StaticMesh>();
+        bool has_position = false;
+        bool has_normal = false;
+        bool has_uv = false;
+        bool has_color = false;
+        uint32_t vertex_count = 0;
+
+        for (uint32_t j = 0; j < primitive.attributes_count; ++j) {
+            const cgltf_attribute& attribute = primitive.attributes[j];
+            if (attribute.type == cgltf_attribute_type_position) {
+                has_position = true;
+                vertex_count = static_cast<uint32_t>(attribute.data->count);
+            } else if (attribute.type == cgltf_attribute_type_normal) {
+                has_normal = true;
+            } else if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == 0) {
+                has_uv = true;
+            }
+            if (!parse_attribute(attribute, sg_mesh)) {
+                _error = "failed to parse vertex attribute";
+                return false;
+            }
+        }
+        if (!has_position || vertex_count == 0) {
+            _error = "primitive has no POSITION data";
+            return false;
+        }
+        has_color = false;
+        for (const auto& attrs : _vertex_attrs) {
+            for (const auto& attr : attrs) {
+                if (attr.type == rhi::VertexAttribute::Color) {
+                    has_color = true;
+                    break;
+                }
+            }
+            if (has_color) {
+                break;
+            }
+        }
+
+        add_vtx_bufs(sg_mesh);
+
+        if (!has_normal) {
+            const float default_normal[3] = {0.0f, 1.0f, 0.0f};
+            if (!append_synthetic_attribute(sg_mesh,
+                    VertexAttribute(sizeof(float) * 3, 0, rhi::VertexAttribute::Normal),
+                    vertex_count, default_normal, 3)) {
+                _error = "failed to synthesize NORMAL attribute";
+                return false;
+            }
+        }
+        if (!has_uv) {
+            const float default_uv[2] = {0.0f, 0.0f};
+            if (!append_synthetic_attribute(sg_mesh,
+                    VertexAttribute(sizeof(float) * 2, 0, rhi::VertexAttribute::UV),
+                    vertex_count, default_uv, 2)) {
+                _error = "failed to synthesize TEXCOORD_0 attribute";
+                return false;
+            }
+        }
+        sg_mesh->set_vtx_attrs(_vertex_attrs);
+
+        auto read_index_values = [&](const cgltf_accessor* accessor,
+                                     std::vector<uint32_t>& values) -> bool {
+            if (!accessor || !accessor->buffer_view || !accessor->buffer_view->buffer) {
+                return false;
+            }
+            const uint8_t* base = buffer_data(accessor->buffer_view->buffer);
+            if (!base) {
+                return false;
+            }
+            const uint64_t start = static_cast<uint64_t>(accessor->buffer_view->offset) +
+                                   static_cast<uint64_t>(accessor->offset);
+            if (start > accessor->buffer_view->buffer->size) {
+                return false;
+            }
+            const uint32_t component_size =
+                accessor->component_type == cgltf_component_type_r_8u ? 1 :
+                accessor->component_type == cgltf_component_type_r_16u ? 2 :
+                accessor->component_type == cgltf_component_type_r_32u ? 4 : 0;
+            if (component_size == 0) {
+                return false;
+            }
+            const uint32_t stride = accessor->stride
+                ? static_cast<uint32_t>(accessor->stride) : component_size;
+            const uint64_t required = start +
+                static_cast<uint64_t>(stride) * (accessor->count ? accessor->count - 1 : 0) +
+                component_size;
+            if (required > accessor->buffer_view->buffer->size) {
+                return false;
+            }
+            values.resize(accessor->count);
+            const uint8_t* ptr = base + start;
+            for (cgltf_size i = 0; i < accessor->count; ++i) {
+                const uint8_t* item = ptr + static_cast<size_t>(i) * stride;
+                switch (accessor->component_type) {
+                    case cgltf_component_type_r_8u:
+                        values[i] = *item;
+                        break;
+                    case cgltf_component_type_r_16u: {
+                        uint16_t value = 0;
+                        std::memcpy(&value, item, sizeof(value));
+                        values[i] = value;
+                        break;
+                    }
+                    case cgltf_component_type_r_32u: {
+                        uint32_t value = 0;
+                        std::memcpy(&value, item, sizeof(value));
+                        values[i] = value;
+                        break;
+                    }
+                    default:
+                        return false;
+                }
+            }
+            return true;
+        };
+
+        auto make_index_buffer = [&](const std::vector<uint32_t>& values,
+                                     rhi::IndexFormat format,
+                                     StaticMesh::MeshBuffer& out_buffer) -> bool {
+            if (values.empty()) {
+                return false;
+            }
+            auto bytes = std::make_shared<std::vector<uint8_t>>();
+            if (format == rhi::IndexFormat::UINT16) {
+                for (uint32_t value : values) {
+                    if (value > std::numeric_limits<uint16_t>::max()) {
+                        _error = "index value exceeds uint16 range";
+                        return false;
+                    }
+                }
+                bytes->resize(values.size() * sizeof(uint16_t));
+                auto* dst = reinterpret_cast<uint16_t*>(bytes->data());
+                for (size_t i = 0; i < values.size(); ++i) {
+                    dst[i] = static_cast<uint16_t>(values[i]);
+                }
+            } else {
+                bytes->resize(values.size() * sizeof(uint32_t));
+                std::memcpy(bytes->data(), values.data(), bytes->size());
+            }
+            _owned_buffers.emplace_back(bytes);
+            out_buffer.ptr = reinterpret_cast<const char*>(bytes->data());
+            out_buffer.len = static_cast<uint32_t>(bytes->size());
+            return true;
+        };
+
+        StaticMesh::MeshBuffer index_buffer{};
+        uint32_t index_count = 0;
+        rhi::IndexFormat index_format = rhi::IndexFormat::UINT16;
+        bool index_buffer_ready = false;
+
+        if (mode == cgltf_primitive_type_triangles && primitive.indices != nullptr) {
+            const cgltf_accessor* accessor = primitive.indices;
+            if (!accessor->buffer_view || !accessor->buffer_view->buffer) {
+                _error = "index accessor has no buffer view";
+                return false;
+            }
+            const cgltf_component_type component_type = accessor->component_type;
+            if (component_type == cgltf_component_type_r_16u ||
+                component_type == cgltf_component_type_r_32u) {
+                index_buffer = get_mesh_buffer(accessor->buffer_view);
+                const uint64_t offset = static_cast<uint64_t>(accessor->offset);
+                const uint32_t component_size =
+                    component_type == cgltf_component_type_r_16u ? 2 : 4;
+                if (index_buffer.ptr == nullptr || index_buffer.len < offset +
+                        static_cast<uint64_t>(accessor->count) * component_size) {
+                    _error = "index buffer out of range";
+                    return false;
+                }
+                index_buffer.ptr += offset;
+                index_buffer.len = static_cast<uint32_t>(
+                    static_cast<uint64_t>(accessor->count) * component_size);
+                index_count = static_cast<uint32_t>(accessor->count);
+                index_format = component_type == cgltf_component_type_r_16u
+                    ? rhi::IndexFormat::UINT16 : rhi::IndexFormat::UINT32;
+                index_buffer_ready = true;
+            } else if (component_type == cgltf_component_type_r_8u) {
+                std::vector<uint32_t> values;
+                if (!read_index_values(accessor, values)) {
+                    _error = "failed to read uint8 index buffer";
+                    return false;
+                }
+                index_format = rhi::IndexFormat::UINT16;
+                if (!make_index_buffer(values, index_format, index_buffer)) {
+                    _error = "failed to convert uint8 indices";
+                    return false;
+                }
+                index_count = static_cast<uint32_t>(values.size());
+                index_buffer_ready = true;
+            } else {
+                _error = "unsupported index component type";
+                return false;
+            }
+        } else {
+            std::vector<uint32_t> source_indices;
+            if (primitive.indices != nullptr) {
+                if (!read_index_values(primitive.indices, source_indices)) {
+                    _error = "failed to read index accessor";
+                    return false;
+                }
+            } else {
+                source_indices.resize(vertex_count);
+                for (uint32_t i = 0; i < vertex_count; ++i) {
+                    source_indices[i] = i;
+                }
+            }
+
+            std::vector<uint32_t> triangles;
+            if (mode == cgltf_primitive_type_triangles) {
+                const size_t drawable = source_indices.size() - (source_indices.size() % 3);
+                triangles.assign(source_indices.begin(), source_indices.begin() + drawable);
+            } else if (mode == cgltf_primitive_type_triangle_strip) {
+                if (source_indices.size() >= 3) {
+                    triangles.reserve((source_indices.size() - 2) * 3);
+                    for (size_t i = 0; i + 2 < source_indices.size(); ++i) {
+                        if ((i & 1u) == 0) {
+                            triangles.push_back(source_indices[i]);
+                            triangles.push_back(source_indices[i + 1]);
+                            triangles.push_back(source_indices[i + 2]);
+                        } else {
+                            triangles.push_back(source_indices[i + 1]);
+                            triangles.push_back(source_indices[i]);
+                            triangles.push_back(source_indices[i + 2]);
+                        }
+                    }
+                }
+            } else {
+                if (source_indices.size() >= 3) {
+                    triangles.reserve((source_indices.size() - 2) * 3);
+                    for (size_t i = 0; i + 2 < source_indices.size(); ++i) {
+                        triangles.push_back(source_indices[0]);
+                        triangles.push_back(source_indices[i + 1]);
+                        triangles.push_back(source_indices[i + 2]);
+                    }
+                }
+            }
+            if (triangles.empty()) {
+                _error = "primitive has no drawable triangles";
+                return false;
+            }
+            index_format = primitive.indices != nullptr
+                ? ((primitive.indices->component_type == cgltf_component_type_r_32u)
+                    ? rhi::IndexFormat::UINT32 : rhi::IndexFormat::UINT16)
+                : (vertex_count > std::numeric_limits<uint16_t>::max()
+                    ? rhi::IndexFormat::UINT32 : rhi::IndexFormat::UINT16);
+            if (!make_index_buffer(triangles, index_format, index_buffer)) {
+                _error = "failed to generate index buffer";
+                return false;
+            }
+            index_count = static_cast<uint32_t>(triangles.size());
+            index_buffer_ready = true;
+        }
+
+        if (!index_buffer_ready) {
+            return false;
+        }
+        sg_mesh->set_indice_mesh_buffer(index_buffer);
+        sg_mesh->set_indice_count(index_count);
+        sg_mesh->set_index_format(index_format);
+
+        if (!try_parse_material(primitive.material, target)) {
+            return false;
+        }
+        auto material = target->get_component<Material>();
+        if (material && has_color) {
+            material->set_color_enabled(true);
+        }
+        register_skin_node(gltf_node, target);
+        return true;
+    };
+
+    if (mesh->primitives_count == 1) {
+        return parse_primitive(mesh->primitives[0], 0, sg_node);
+    }
+    for (uint32_t i = 0; i < mesh->primitives_count; ++i) {
+        std::stringstream name;
+        name << create_sub_node_name(get_node_idx(gltf_node))
+             << "_primitive_" << i;
+        auto primitive_node = sg_node->add_child(name.str());
+        if (!parse_primitive(mesh->primitives[i], i, primitive_node)) {
+            return false;
+        }
+    }
     return true;
 }
 
 void GltfNode::add_vtx_bufs(std::shared_ptr<StaticMesh> sg_mesh) {
-    std::vector<cgltf_buffer_view*> buf_views( _vertex_attrs.size(),nullptr);
-    auto pair = _buf_view_idx_map.begin();
-    for (; pair != _buf_view_idx_map.end(); pair++) {
-        buf_views[pair->second] = pair->first;
+    std::vector<cgltf_buffer_view*> buf_views(_vertex_attrs.size(), nullptr);
+    for (const auto& pair : _buf_view_idx_map) {
+        if (pair.second < buf_views.size()) {
+            buf_views[pair.second] = pair.first;
+        }
     }
 
-    for (uint32_t i = 0; i < buf_views.size(); i++) {
-        StaticMesh::MeshBuffer mesh_buf = get_mesh_buffer(buf_views[i]);
-        sg_mesh->add_vtx_mesh_buffer(mesh_buf);
+    std::vector<std::vector<VertexAttribute>> new_attrs;
+    std::vector<StaticMesh::MeshBuffer> new_buffers;
+
+    for (size_t i = 0; i < _vertex_attrs.size(); ++i) {
+        cgltf_buffer_view* view = i < buf_views.size() ? buf_views[i] : nullptr;
+        if (!view) {
+            continue;
+        }
+        const uint32_t stride = view->stride ? static_cast<uint32_t>(view->stride) : 1u;
+        const StaticMesh::MeshBuffer full_buffer = get_mesh_buffer(view);
+        if (!full_buffer.ptr) {
+            _error = "vertex buffer view is missing";
+            return;
+        }
+
+        std::vector<VertexAttribute> stable_attrs;
+        std::vector<StaticMesh::MeshBuffer> split_buffers;
+        for (const VertexAttribute& original : _vertex_attrs[i]) {
+            VertexAttribute attr = original;
+            const bool needs_split = attr.offset > 0 &&
+                (attr.offset >= stride || attr.offset > 2047u);
+            if (!needs_split) {
+                stable_attrs.push_back(attr);
+                continue;
+            }
+            if (attr.offset >= full_buffer.len) {
+                _error = "vertex attribute offset is out of range";
+                return;
+            }
+            StaticMesh::MeshBuffer split = full_buffer;
+            split.ptr += attr.offset;
+            split.len -= attr.offset;
+            attr.offset = 0;
+            new_attrs.emplace_back(std::vector<VertexAttribute>{attr});
+            new_buffers.emplace_back(split);
+        }
+        if (!stable_attrs.empty()) {
+            new_attrs.emplace_back(std::move(stable_attrs));
+            new_buffers.emplace_back(full_buffer);
+        }
     }
 
-    uint32_t vertex_attrs_size = _vertex_attrs.size();
-    for (uint32_t i = 0; i < vertex_attrs_size; i++) {
-        if (_vertex_attrs[i].size() == 1) {
-            continue;
-        }
-        uint8_t need_split = 0;
-        for (uint16_t j = 0; j < _vertex_attrs[i].size(); j++) {
-            auto buf_view = buf_views[i];
-            if (_vertex_attrs[i][j].offset >= buf_view->stride) {
-                ++need_split;
-            }
-        }
-        if (need_split == 0) {
-            continue;
-        }
-
-        std::vector<VertexAttribute> stable_vtx_attrs;
-        for (uint16_t j = 0; j < _vertex_attrs[i].size(); j++) {
-            auto buf_view = buf_views[i];
-            if (_vertex_attrs[i][j].offset >= buf_view->stride) {
-
-                StaticMesh::MeshBuffer mesh_buf = get_mesh_buffer(buf_views[i]);
-                mesh_buf.ptr = mesh_buf.ptr + _vertex_attrs[i][j].offset;
-                mesh_buf.len = mesh_buf.len - _vertex_attrs[i][j].offset;
-                sg_mesh->add_vtx_mesh_buffer(mesh_buf);
-                _vertex_attrs[i][j].offset = 0;
-                _vertex_attrs.emplace_back(std::vector<VertexAttribute>(1, _vertex_attrs[i][j]));
-
-                if (_vertex_attrs[i][j].type == rhi::VertexAttribute::Weight) {
-                    float* tmp_ptr = (float*)(mesh_buf.ptr);
-                    float a = tmp_ptr[0] + 0.5;
-                }
-            }
-            else {
-                stable_vtx_attrs.push_back(_vertex_attrs[i][j]);
-            }
-        }
-        _vertex_attrs[i] = stable_vtx_attrs;
+    _vertex_attrs = std::move(new_attrs);
+    for (const auto& buffer : new_buffers) {
+        sg_mesh->add_vtx_mesh_buffer(buffer);
     }
 }
 
@@ -408,10 +896,22 @@ bool GltfNode::try_parse_transform(const cgltf_node *gltf_node, std::shared_ptr<
 }
 
 void GltfNode::parse_skin(const cgltf_skin &skin, std::shared_ptr<sg::Skin> sg_skin) {
-    const std::string& data = get_uri_data(skin.inverse_bind_matrices->buffer_view->buffer->uri);
-    uint32_t offset = skin.inverse_bind_matrices->offset + skin.inverse_bind_matrices->buffer_view->offset;
-    uint8_t* data_ptr = (uint8_t*)data.c_str() + offset;
-    uint32_t size = skin.inverse_bind_matrices->stride * skin.inverse_bind_matrices->count;
+    if (!skin.inverse_bind_matrices || !skin.inverse_bind_matrices->buffer_view ||
+        !skin.inverse_bind_matrices->buffer_view->buffer) {
+        _error = "skin has no inverse bind matrices";
+        return;
+    }
+    const cgltf_accessor* ibm = skin.inverse_bind_matrices;
+    const cgltf_buffer_view* view = ibm->buffer_view;
+    const uint8_t* base = buffer_data(view->buffer);
+    const uint64_t offset = static_cast<uint64_t>(ibm->offset) +
+                            static_cast<uint64_t>(view->offset);
+    const uint32_t size = static_cast<uint32_t>(ibm->stride * ibm->count);
+    if (!base || offset + size > view->buffer->size) {
+        _error = "skin inverse bind matrices are out of range";
+        return;
+    }
+    uint8_t* data_ptr = const_cast<uint8_t*>(base + offset);
     sg_skin->set_inverse_bind_mats_info(data_ptr, size);
 
     std::vector<std::shared_ptr<sg::Node>> joint_nodes;
@@ -457,23 +957,43 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
     if (!gltf_material) {
         auto sg_material = sg_node->add_component<Material>();
         sg_material->set_light_enabled(true);
+        sg_material->set_environment_enabled(false);
+        sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, get_fallback_texture());
         return true;
     }
 
     std::shared_ptr<Material> sg_material = sg_node->add_component<Material>();
     sg_material->set_light_enabled(!gltf_material->unlit);
+    sg_material->set_environment_enabled(false);
 
     const cgltf_float* base_color_factor = gltf_material->pbr_metallic_roughness.base_color_factor;
     sg_material->set_base_color_factor(glm::vec4(base_color_factor[0], base_color_factor[1],
                                                  base_color_factor[2], base_color_factor[3]));
 
-    cgltf_texture* gltf_tex = gltf_material->pbr_metallic_roughness.base_color_texture.texture;
-    if (!gltf_tex) {
-        return false;
+    if (gltf_material->alpha_mode == cgltf_alpha_mode_blend) {
+        sg_material->set_transparent_enabled(true);
+        sg_material->set_blend_enabled(true);
+    } else if (gltf_material->alpha_mode == cgltf_alpha_mode_mask) {
+        sg_material->set_transparent_enabled(true);
+        sg_material->set_blend_enabled(false);
+    }
+    if (gltf_material->double_sided) {
+        sg_material->set_cull_mode(0);
     }
 
-    auto sg_diff_tex = get_texture(gltf_tex);
-    sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, sg_diff_tex);
+    cgltf_texture* gltf_tex = gltf_material->pbr_metallic_roughness.base_color_texture.texture;
+    if (gltf_tex) {
+        auto sg_diff_tex = get_texture(gltf_tex);
+        if (!sg_diff_tex) {
+            if (_error.empty()) {
+                _error = "failed to load base color texture";
+            }
+            return false;
+        }
+        sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, sg_diff_tex);
+    } else {
+        sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, get_fallback_texture());
+    }
 
     return true;
 }
@@ -489,15 +1009,9 @@ bool GltfNode::parse_node(const cgltf_node *gltf_node, std::shared_ptr<Node> sg_
         }
         sg_node->add_child(child_node);
     }
-    if (gltf_node->skin != nullptr) {
-        for (uint32_t i = 0; i < _gltf_data->skins_count; i++) {
-            if (&_gltf_data->skins[i] == gltf_node->skin) {
-                _skin_nodes_arr[i].emplace_back(sg_node);
-                break;
-            }
-        }
+    if (!try_parse_mesh(gltf_node, sg_node)) {
+        return false;
     }
-    try_parse_mesh(gltf_node, sg_node);
     try_parse_transform(gltf_node, sg_node);
     // try_parse_skin(gltf_node, sg_node);
     try_parse_animations(gltf_node, sg_node);
@@ -530,15 +1044,52 @@ bool GltfNode::parse_scene(const cgltf_scene* scene) {
 }
 
 bool GltfNode::parse_gltf(const std::string& path) {
-    cgltf_options options;
-    memset(&options, 0, sizeof(cgltf_options));
-    std::string content = utils::FileHelper().load_content(path.c_str());
-    // cgltf_data* _gltf_data = nullptr;
-    cgltf_result ret = cgltf_parse(&options, content.c_str(), content.length(), &_gltf_data);
-    if (ret != cgltf_result_success) {
+    if (!utils::FileHelper::try_load_content(path, _gltf_file_data) ||
+        _gltf_file_data.empty()) {
+        _error = "failed to read glTF file";
         return false;
     }
-    return parse_scene(_gltf_data->scene);
+
+    cgltf_options options{};
+    options.file.read = &cgltf_read_file;
+    options.file.release = &cgltf_release_file;
+
+    cgltf_result ret = cgltf_parse(&options, _gltf_file_data.data(),
+                                   _gltf_file_data.size(), &_gltf_data);
+    if (ret != cgltf_result_success) {
+        _error = std::string("cgltf_parse failed: ") + cgltf_result_name(ret);
+        return false;
+    }
+
+    ret = cgltf_load_buffers(&options, _gltf_data, _base_dir.c_str());
+    if (ret != cgltf_result_success) {
+        _error = std::string("cgltf_load_buffers failed: ") + cgltf_result_name(ret);
+        return false;
+    }
+
+    for (cgltf_size i = 0; i < _gltf_data->extensions_required_count; ++i) {
+        const char* extension = _gltf_data->extensions_required[i];
+        if (is_unsupported_required_extension(extension)) {
+            _error = std::string("unsupported required extension: ") + extension;
+            return false;
+        }
+    }
+
+    const cgltf_scene* scene = _gltf_data->scene;
+    if (!scene && _gltf_data->scenes_count > 0) {
+        scene = &_gltf_data->scenes[0];
+    }
+    if (!scene) {
+        _error = "glTF has no scene";
+        return false;
+    }
+    if (!parse_scene(scene)) {
+        if (_error.empty()) {
+            _error = "failed to parse glTF scene";
+        }
+        return false;
+    }
+    return true;
 }
 
 void GltfNode::try_parse_animations(const cgltf_node* node, std::shared_ptr<sg::Node> sg_node) {
@@ -619,14 +1170,40 @@ void GltfNode::parse_animation_channel(const cgltf_animation_channel& channel,
 
 
     auto input = channel.sampler->input;
-    uint8_t * input_data = (uint8_t*)get_uri_data(input->buffer_view->buffer->uri).c_str();
-    uint8_t * input_buf_ptr = input_data + (input->offset + input->buffer_view->offset);
-    sg_channel->set_input_buf(input_buf_ptr, input->buffer_view->size, input->stride, input->count);
+    const uint8_t* input_data = input && input->buffer_view
+        ? buffer_data(input->buffer_view->buffer) : nullptr;
+    if (!input_data) {
+        _error = "animation input buffer is missing";
+        return;
+    }
+    const uint64_t input_offset = static_cast<uint64_t>(input->offset) +
+                                  static_cast<uint64_t>(input->buffer_view->offset);
+    const uint64_t input_size = static_cast<uint64_t>(input->stride) * input->count;
+    if (input_offset + input_size > input->buffer_view->buffer->size) {
+        _error = "animation input buffer is out of range";
+        return;
+    }
+    sg_channel->set_input_buf(const_cast<uint8_t*>(input_data + input_offset),
+                              static_cast<uint32_t>(input_size),
+                              input->stride, input->count);
 
     auto output = channel.sampler->output;
-    uint8_t* output_data = (uint8_t*) get_uri_data(output->buffer_view->buffer->uri).c_str();
-    uint8_t* output_buf_ptr = output_data + (output->offset + output->buffer_view->offset);
-    sg_channel->set_output_buf(output_buf_ptr, output->buffer_view->size, output->stride, output->count);
+    const uint8_t* output_data = output && output->buffer_view
+        ? buffer_data(output->buffer_view->buffer) : nullptr;
+    if (!output_data) {
+        _error = "animation output buffer is missing";
+        return;
+    }
+    const uint64_t output_offset = static_cast<uint64_t>(output->offset) +
+                                   static_cast<uint64_t>(output->buffer_view->offset);
+    const uint64_t output_size = static_cast<uint64_t>(output->stride) * output->count;
+    if (output_offset + output_size > output->buffer_view->buffer->size) {
+        _error = "animation output buffer is out of range";
+        return;
+    }
+    sg_channel->set_output_buf(const_cast<uint8_t*>(output_data + output_offset),
+                               static_cast<uint32_t>(output_size),
+                               output->stride, output->count);
 }
 
 std::string GltfNode::create_sub_node_name(uint32_t idx) {
@@ -654,17 +1231,71 @@ uint32_t GltfNode::get_node_idx(const cgltf_node *node) {
 }
 
 std::shared_ptr<Texture> GltfNode::get_texture(cgltf_texture* gltf_tex) {
-    cgltf_image* gltf_img = gltf_tex->image;
-    std::stringstream ss;
-    ss << _base_dir << gltf_img->uri;
-    std::string path = ss.str();
-
-    if (_tex_map.find(path) == _tex_map.end()) {
-        
-        std::shared_ptr<Texture> sg_diff_tex = std::make_shared<SingleLayerTexture>(ss.str().c_str());
-        _tex_map.insert(std::make_pair(path, sg_diff_tex));
+    if (!gltf_tex || !gltf_tex->image) {
+        return nullptr;
     }
-    return _tex_map[path];
+    cgltf_image* gltf_img = gltf_tex->image;
+    std::stringstream key_stream;
+    if (gltf_img->buffer_view) {
+        key_stream << "buffer_view:" << static_cast<const void*>(gltf_img->buffer_view);
+    } else if (gltf_img->uri) {
+        key_stream << "uri:" << gltf_img->uri;
+    } else {
+        key_stream << "image:" << static_cast<const void*>(gltf_img);
+    }
+    const std::string cache_key = key_stream.str();
+    auto cached = _tex_map.find(cache_key);
+    if (cached != _tex_map.end()) {
+        return cached->second;
+    }
+
+    std::shared_ptr<Texture> texture;
+    if (gltf_img->buffer_view) {
+        const cgltf_buffer_view* view = gltf_img->buffer_view;
+        const uint8_t* data = view->buffer ? buffer_data(view->buffer) : nullptr;
+        if (!data || view->offset + view->size > view->buffer->size) {
+            _error = "embedded image buffer view is out of range";
+            _tex_map[cache_key] = nullptr;
+            return nullptr;
+        }
+        texture = std::make_shared<SingleLayerTexture>(
+            data + view->offset, static_cast<size_t>(view->size));
+    } else if (gltf_img->uri && std::strncmp(gltf_img->uri, "data:", 5) == 0) {
+        const char* comma = std::strchr(gltf_img->uri, ',');
+        if (!comma || comma - gltf_img->uri < 7 ||
+            std::strncmp(comma - 7, ";base64", 7) != 0) {
+            _error = "unsupported data URI image encoding";
+            _tex_map[cache_key] = nullptr;
+            return nullptr;
+        }
+        std::vector<unsigned char> bytes;
+        if (!decode_base64(comma + 1, std::strlen(comma + 1), bytes) || bytes.empty()) {
+            _error = "failed to decode base64 image data";
+            _tex_map[cache_key] = nullptr;
+            return nullptr;
+        }
+        texture = std::make_shared<SingleLayerTexture>(
+            bytes.data(), bytes.size());
+    } else if (gltf_img->uri) {
+        std::string uri = gltf_img->uri;
+        cgltf_decode_uri(uri.data());
+        const std::string path = _base_dir + uri;
+        texture = std::make_shared<SingleLayerTexture>(path);
+    } else {
+        _error = "image has neither URI nor buffer view";
+        _tex_map[cache_key] = nullptr;
+        return nullptr;
+    }
+
+    if (!texture || !texture->is_valid()) {
+        if (_error.empty()) {
+            _error = "failed to decode image";
+        }
+        _tex_map[cache_key] = nullptr;
+        return nullptr;
+    }
+    _tex_map[cache_key] = texture;
+    return texture;
 }
 
 

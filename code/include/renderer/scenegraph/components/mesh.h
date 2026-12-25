@@ -43,6 +43,8 @@ namespace zr {
             inline std::shared_ptr<rhi::Buffer> get_index_buffer() { return _index_buffer;};
             inline uint32_t  get_indice_count(){ return _indice_count;};
             inline void set_indice_count(uint32_t indice_count) { _indice_count = indice_count;};
+            inline rhi::IndexFormat get_index_format() const { return _index_format; };
+            inline void set_index_format(rhi::IndexFormat format) { _index_format = format; };
 
             Mesh(Node* node) : Component(node) {};
             inline void set_vtx_attrs(std::vector<std::vector<VertexAttribute>> vtx_attrs) { _vtx_attrs = vtx_attrs;};
@@ -53,6 +55,7 @@ namespace zr {
             std::vector<std::shared_ptr<rhi::Buffer>> _vtx_buffers;
             std::shared_ptr<rhi::Buffer> _index_buffer;
             uint32_t _indice_count{0};
+            rhi::IndexFormat _index_format{rhi::IndexFormat::UINT16};
 
             std::vector<std::weak_ptr<Node>> _nodes;
 

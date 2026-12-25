@@ -21,6 +21,7 @@ namespace zr{
             static bool create_directory(const std::string& path);
             static std::vector<std::string> list_files(const std::string& dir);
         public:
+            static bool try_load_content(const std::string& path, std::string& out);
             std::string load_content(const char* path);
 
             std::vector<std::string> get_lines_from_file(const char* file_path);

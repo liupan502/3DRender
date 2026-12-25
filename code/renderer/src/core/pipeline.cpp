@@ -245,7 +245,7 @@ VkFormat get_data_format(rhi::VertexAttribute type) {
         case rhi::VertexAttribute::Bitangent:
             return VK_FORMAT_R32G32B32_SFLOAT;
         case rhi::VertexAttribute::Joint8:
-            return VK_FORMAT_R8G8B8_UINT;
+            return VK_FORMAT_R8G8B8A8_UINT;
         case rhi::VertexAttribute::Joint16:
             return VK_FORMAT_R16G16B16A16_UINT;
         case rhi::VertexAttribute::Weight:

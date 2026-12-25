@@ -47,6 +47,7 @@ rhi::RenderPrimitive Mesh::render_primitive() const {
     }
 
     primitive.idx_buf = _index_buffer;
+    primitive.index_format = _index_format;
     return primitive;
 }
 

@@ -9,6 +9,8 @@
 #include <utils/file_helper.h>
 #include <core/core.h>
 #include <rhi/rhi.h>
+#include <iostream>
+#include <limits>
 
 
 
@@ -96,6 +98,9 @@ void Texture::update_cube_data(const TextureContent& tc,
 }
 
 void Texture::upload_data_internal() {
+    if (_tex_contents.empty() || !_valid) {
+        return;
+    }
     TextureContent& tc = _tex_contents[_active_idx];
 
     bool need_upload = false;
@@ -204,6 +209,9 @@ void Texture::upload_data_internal() {
 
 
 void Texture::upload_data() {
+    if (_tex_contents.empty() || !_valid) {
+        return;
+    }
     if (_tex_contents[_active_idx].has_upload) {
         return;
     }
@@ -241,10 +249,16 @@ Texture::~Texture() {
 }
 
 rhi::TextureRef Texture::get_rhi_texture() {
+    if (_tex_contents.empty()) {
+        return nullptr;
+    }
     return _tex_contents[_active_idx].rhi_texture;
 }
 
 rhi::SampleStateRef Texture::get_rhi_sampler() {
+    if (_tex_contents.empty()) {
+        return nullptr;
+    }
     return _tex_contents[_active_idx].rhi_sampler;
 }
 
@@ -252,20 +266,25 @@ void Texture::add_content(const std::string& path, uint16_t width, uint16_t heig
     rhi::TextureType st, uint8_t mipmap_level_count) {
     TextureContent tc;
     tc.mipmap_level_count = mipmap_level_count;
-    std::string content = utils::FileHelper().load_content(path.c_str());
+    std::string content;
+    if (!utils::FileHelper::try_load_content(path, content) || content.empty()) {
+        _valid = false;
+        _tex_contents.emplace_back(tc);
+        return;
+    }
     ImageDataInfo img_data_info;
     img_data_info.mipmap_level = 0;
     img_data_info.layer_idx = 0;
     img_data_info.width = width;
     img_data_info.height = height;
     img_data_info.depth = depth;
+    img_data_info.com = 4;
     img_data_info.fmt = fmt;
     img_data_info.ptr = new unsigned char[content.size()];
-    img_data_info.data_len = content.size();
+    img_data_info.data_len = static_cast<uint32_t>(content.size());
     img_data_info.reused = false;
     img_data_info.has_upload = false;
     memcpy(img_data_info.ptr, content.c_str(), sizeof(char) * content.size());
-    
     
     tc.img_data_infos.emplace_back(img_data_info);
     tc.has_upload = false;
@@ -275,46 +294,91 @@ void Texture::add_content(const std::string& path, uint16_t width, uint16_t heig
     _tex_contents.emplace_back(tc);
 }
 
-void Texture::add_content(const std::string& path, rhi::TextureType st, uint8_t mipmap_level_count, rhi::ColorFormat fmt) {
+bool Texture::add_content_from_memory(const unsigned char* data, size_t data_len,
+    rhi::TextureType st, uint8_t mipmap_level_count, rhi::ColorFormat fmt) {
     TextureContent tc;
     tc.mipmap_level_count = mipmap_level_count;
-    std::string content = utils::FileHelper().load_content(path.c_str());
-    ImageDataInfo img_data_info;
+    ImageDataInfo img_data_info{};
     img_data_info.mipmap_level = 0;
     img_data_info.layer_idx = 0;
     img_data_info.depth = 1;
     img_data_info.fmt = fmt;
     img_data_info.reused = false;
     img_data_info.has_upload = false;
-    img_data_info.ptr = stbi_load_from_memory((unsigned  char*)content.c_str(), (int)content.size(),
-                                    &img_data_info.width, &img_data_info.height, &img_data_info.com, 4);
-    assert(img_data_info.ptr != nullptr);
-    img_data_info.data_len = img_data_info.width * img_data_info.height * img_data_info.com;
-    
+    int source_channels = 0;
+    if (data == nullptr || data_len == 0 ||
+        data_len > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        _valid = false;
+        _tex_contents.emplace_back(tc);
+        return false;
+    }
+    img_data_info.ptr = stbi_load_from_memory(data, static_cast<int>(data_len),
+        &img_data_info.width, &img_data_info.height, &source_channels, 4);
+    if (img_data_info.ptr == nullptr ||
+        img_data_info.width <= 0 || img_data_info.height <= 0) {
+        const char* reason = stbi_failure_reason();
+        std::cerr << "failed to decode image (" << data_len << " bytes): "
+                  << (reason ? reason : "unknown error") << std::endl;
+        _valid = false;
+        _tex_contents.emplace_back(tc);
+        return false;
+    }
+    img_data_info.com = 4;
+    img_data_info.data_len = static_cast<uint32_t>(
+        static_cast<uint64_t>(img_data_info.width) *
+        static_cast<uint64_t>(img_data_info.height) * 4u);
+
     tc.img_data_infos.emplace_back(img_data_info);
     tc.has_upload = false;
     tc.st = st;
     tc.fmt = fmt;
     tc.layer_count = 1;
     _tex_contents.emplace_back(tc);
+    return true;
+}
+
+void Texture::add_content(const std::string& path, rhi::TextureType st, uint8_t mipmap_level_count, rhi::ColorFormat fmt) {
+    std::string content;
+    if (!utils::FileHelper::try_load_content(path, content)) {
+        std::cerr << "failed to load texture: " << path << std::endl;
+        _valid = false;
+        _tex_contents.emplace_back(TextureContent{});
+        return;
+    }
+    add_content_from_memory(reinterpret_cast<const unsigned char*>(content.data()),
+                            content.size(), st, mipmap_level_count, fmt);
 }
 
 void Texture::add_content(const std::vector<std::string> &mipmap_img_paths, rhi::TextureType st, rhi::ColorFormat fmt) {
     TextureContent tc;
     tc.mipmap_level_count = mipmap_img_paths.size();
     for (uint16_t i = 0; i < mipmap_img_paths.size(); i++) {
-        std::string content = utils::FileHelper().load_content(mipmap_img_paths[i].c_str());
-        ImageDataInfo img_data_info;
+        std::string content;
+        if (!utils::FileHelper::try_load_content(mipmap_img_paths[i], content)) {
+            _valid = false;
+            _tex_contents.emplace_back(tc);
+            return;
+        }
+        ImageDataInfo img_data_info{};
         img_data_info.mipmap_level = i;
         img_data_info.layer_idx = 0;
         img_data_info.depth = 1;
         img_data_info.fmt = fmt;
         img_data_info.reused = false;
         img_data_info.has_upload = false;
-        img_data_info.ptr = stbi_load_from_memory((unsigned  char*)content.c_str(), (int)content.size(),
-                                    &img_data_info.width, &img_data_info.height, &img_data_info.com, 4);
-        img_data_info.data_len = img_data_info.width * img_data_info.height * img_data_info.com;
-        
+        int source_channels = 0;
+        img_data_info.ptr = stbi_load_from_memory((unsigned char*)content.data(),
+            static_cast<int>(content.size()), &img_data_info.width,
+            &img_data_info.height, &source_channels, 4);
+        if (img_data_info.ptr == nullptr) {
+            _valid = false;
+            _tex_contents.emplace_back(tc);
+            return;
+        }
+        img_data_info.com = 4;
+        img_data_info.data_len = static_cast<uint32_t>(
+            static_cast<uint64_t>(img_data_info.width) *
+            static_cast<uint64_t>(img_data_info.height) * 4u);
         tc.img_data_infos.emplace_back(img_data_info);
     }
     tc.has_upload = false;
@@ -327,18 +391,33 @@ void Texture::add_content(const std::vector<std::string> &mipmap_img_paths, rhi:
 void Texture::add_hdr_content(const std::string& path, rhi::ColorFormat pixel_fmt, rhi::ColorFormat tex_fmt, uint8_t mipmap_level_count) {
     TextureContent tc;
     tc.mipmap_level_count = mipmap_level_count;
-    std::string content = utils::FileHelper().load_content(path.c_str());
-    ImageDataInfo img_data_info;
+    std::string content;
+    if (!utils::FileHelper::try_load_content(path, content)) {
+        _valid = false;
+        _tex_contents.emplace_back(tc);
+        return;
+    }
+    ImageDataInfo img_data_info{};
     img_data_info.mipmap_level = 0;
     img_data_info.layer_idx = 0;
     img_data_info.depth = 1;
     img_data_info.reused = false;
     img_data_info.has_upload = false;
     img_data_info.fmt = pixel_fmt;
+    int source_channels = 0;
     uint8_t req_com = 4;
-    img_data_info.ptr = (unsigned char*)stbi_loadf_from_memory((unsigned  char*)content.c_str(), (int)content.size(),
-                                    &img_data_info.width, &img_data_info.height, &img_data_info.com, req_com);
-    img_data_info.data_len = img_data_info.width * img_data_info.height * req_com * sizeof(float);
+    img_data_info.ptr = (unsigned char*)stbi_loadf_from_memory((unsigned char*)content.data(),
+        static_cast<int>(content.size()), &img_data_info.width,
+        &img_data_info.height, &source_channels, req_com);
+    if (img_data_info.ptr == nullptr) {
+        _valid = false;
+        _tex_contents.emplace_back(tc);
+        return;
+    }
+    img_data_info.com = req_com;
+    img_data_info.data_len = static_cast<uint32_t>(
+        static_cast<uint64_t>(img_data_info.width) *
+        static_cast<uint64_t>(img_data_info.height) * req_com * sizeof(float));
     
     tc.img_data_infos.emplace_back(img_data_info);
     tc.has_upload = false;
@@ -368,6 +447,12 @@ SingleLayerTexture::SingleLayerTexture(const std::string &img_path, rhi::Texture
 
 SingleLayerTexture::SingleLayerTexture(const std::vector<std::string>& mipmap_img_paths, rhi::TextureType st) {
     add_content(mipmap_img_paths, st);
+    _active_idx = 0;
+}
+
+SingleLayerTexture::SingleLayerTexture(const unsigned char* data, size_t data_len,
+    rhi::TextureType st, uint8_t mipmap_level_count, rhi::ColorFormat fmt) {
+    add_content_from_memory(data, data_len, st, mipmap_level_count, fmt);
     _active_idx = 0;
 }
 

@@ -518,7 +518,9 @@ void VulkanRHI::draw(GraphicsPipelineRef pipeline, const RenderPrimitive& primit
     }
 
     auto vk_idx_buf = std::static_pointer_cast<vulkan::VulkanBuffer>(primitive.idx_buf);
-    vkCmdBindIndexBuffer(_cmd_buf->get(), vk_idx_buf->get(), 0, VK_INDEX_TYPE_UINT16);
+    const VkIndexType vk_index_type = primitive.index_format == IndexFormat::UINT32
+        ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+    vkCmdBindIndexBuffer(_cmd_buf->get(), vk_idx_buf->get(), 0, vk_index_type);
 
     vkCmdDrawIndexed(_cmd_buf->get(), indexCount, instanceCount, indexOffset, 0, 0);
 }

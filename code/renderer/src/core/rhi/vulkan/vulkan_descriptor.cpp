@@ -2,6 +2,7 @@
 #include <core/vk_common.h>
 #include <map>
 #include <cassert>
+#include <iostream>
 
 namespace rhi {
 namespace vulkan {
@@ -54,7 +55,7 @@ VulkanDescriptorSetLayout::~VulkanDescriptorSetLayout() {
 }
 
 void VulkanDescriptorSetLayout::create_new_pool() {
-    const uint32_t max_sets = 256;
+    const uint32_t max_sets = 16;
 
     std::map<VkDescriptorType, uint32_t> type_counts;
     for (const auto& b : _ci.binding_infos) {
@@ -78,6 +79,7 @@ void VulkanDescriptorSetLayout::create_new_pool() {
     VkDescriptorPool pool = VK_NULL_HANDLE;
     CALL_VK(vkCreateDescriptorPool(_device, &pool_ci, nullptr, &pool));
     _vk_pools.push_back(pool);
+    _vk_pool_allocated.push_back(0);
 }
 
 bool VulkanDescriptorSetLayout::try_allocate_from_pool(VkDescriptorPool pool, VkDescriptorSet* out) {
@@ -88,10 +90,13 @@ bool VulkanDescriptorSetLayout::try_allocate_from_pool(VkDescriptorPool pool, Vk
     alloc_info.pSetLayouts = &_vk_layout;
 
     VkResult result = vkAllocateDescriptorSets(_device, &alloc_info, out);
-    if (result == VK_ERROR_OUT_OF_POOL_MEMORY) {
+    if (result == VK_ERROR_OUT_OF_POOL_MEMORY ||
+        result == VK_ERROR_FRAGMENTED_POOL ||
+        result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
         return false;
     }
     if (result != VK_SUCCESS) {
+        std::cerr << "vkAllocateDescriptorSets failed: " << result << std::endl;
         assert(false);
         return false;
     }
@@ -99,16 +104,27 @@ bool VulkanDescriptorSetLayout::try_allocate_from_pool(VkDescriptorPool pool, Vk
 }
 
 VkDescriptorSet VulkanDescriptorSetLayout::allocate_set() {
+    constexpr uint32_t kMaxSetsPerPool = 16;
     VkDescriptorSet vk_set = VK_NULL_HANDLE;
 
-    for (auto pool : _vk_pools) {
-        if (try_allocate_from_pool(pool, &vk_set)) {
+    for (size_t i = 0; i < _vk_pools.size(); ++i) {
+        if (i < _vk_pool_allocated.size() &&
+            _vk_pool_allocated[i] >= kMaxSetsPerPool) {
+            continue;
+        }
+        if (try_allocate_from_pool(_vk_pools[i], &vk_set)) {
+            if (i < _vk_pool_allocated.size()) {
+                ++_vk_pool_allocated[i];
+            }
             return vk_set;
         }
     }
 
     create_new_pool();
     if (!_vk_pools.empty() && try_allocate_from_pool(_vk_pools.back(), &vk_set)) {
+        if (!_vk_pool_allocated.empty()) {
+            ++_vk_pool_allocated.back();
+        }
         return vk_set;
     }
 

@@ -32,7 +32,12 @@ namespace zr{
         };
         class AnimationChannel{
         public:
-            AnimationChannel() : _is_end(false), _pre_frame(0), _offset(0.0) {};
+            AnimationChannel()
+                : _type(ANIMATION_CHANNEL_TYPE_NONE),
+                  _interpolation_type(ANIMATION_INTERPOLATION_TYPE_NONE),
+                  _is_end(false), _pre_frame(0), _offset(0.0),
+                  _input_count(0), _output_count(0),
+                  _input_stride(0), _output_stride(0) {};
             AnimationChannel(const AnimationChannel& channel);
             inline void set_type(AnimationChannelType type) { _type = type;};
             inline AnimationChannelType get_type() const { return _type; };
@@ -61,16 +66,16 @@ namespace zr{
 
             std::function<void(Node* node, const std::vector<float>& vals)> _custom_func= nullptr;
         private:
-            AnimationChannelType _type;
-            AnimationInterpolationType _interpolation_type;
+            AnimationChannelType _type{ANIMATION_CHANNEL_TYPE_NONE};
+            AnimationInterpolationType _interpolation_type{ANIMATION_INTERPOLATION_TYPE_NONE};
 
-            bool _is_end;
-            uint32_t  _pre_frame;
-            float _offset;
-            uint32_t _input_count;
-            uint32_t _output_count;
-            uint32_t _input_stride;
-            uint32_t _output_stride;
+            bool _is_end{false};
+            uint32_t  _pre_frame{0};
+            float _offset{0.0f};
+            uint32_t _input_count{0};
+            uint32_t _output_count{0};
+            uint32_t _input_stride{0};
+            uint32_t _output_stride{0};
 
             std::vector<uint8_t> _input_data;
             std::vector<uint8_t> _output_data;

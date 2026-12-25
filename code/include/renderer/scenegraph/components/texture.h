@@ -79,12 +79,16 @@ namespace zr{
             
             virtual rhi::TextureRef get_rhi_texture();
             virtual rhi::SampleStateRef get_rhi_sampler(); 
+            inline bool is_valid() const { return _valid; }
             virtual ~Texture();
 
         protected:
             void add_content(const std::string& path, uint16_t width, uint16_t height, uint16_t depth, rhi::ColorFormat fmt,
                 rhi::TextureType st, uint8_t mipmap_level_count = 1);
             void add_content(const std::string& path, rhi::TextureType st, uint8_t mipmap_level_count = 1, rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
+            bool add_content_from_memory(const unsigned char* data, size_t data_len,
+                rhi::TextureType st, uint8_t mipmap_level_count = 1,
+                rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
             void add_content(const std::vector<std::string>& mipmap_img_paths, rhi::TextureType st, rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
             void add_hdr_content(const std::string& path, rhi::ColorFormat pixexl_fmt, rhi::ColorFormat tex_fmt, uint8_t mipmap_level_count = 1);
             void upload_data_internal();
@@ -98,7 +102,8 @@ namespace zr{
             void get_cube_face_offset(uint16_t size, uint8_t face, uint16_t& row, uint16_t& col) const;
         protected:
             std::vector<TextureContent> _tex_contents;
-            uint32_t _active_idx;
+            uint32_t _active_idx{0};
+            bool _valid{true};
         };
 
         class SingleLayerTexture : public Texture {
@@ -114,6 +119,12 @@ namespace zr{
             // for multi source mipmap texture
             SingleLayerTexture(const std::vector<std::string>& mipmap_img_paths, 
                 rhi::TextureType st = rhi::TextureType::Texture2D);
+
+            // for embedded image data (GLB buffer view, data URI, etc.)
+            SingleLayerTexture(const unsigned char* data, size_t data_len,
+                rhi::TextureType st = rhi::TextureType::Texture2D,
+                uint8_t mipmap_level_count = 1,
+                rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
 
             SingleLayerTexture(int width, int height, int depth, rhi::ColorFormat fmt, rhi::TextureType st,
                     uint32_t layer_count, uint32_t mipmap_level_count, 

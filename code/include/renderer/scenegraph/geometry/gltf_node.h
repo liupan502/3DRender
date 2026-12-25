@@ -29,6 +29,7 @@ namespace zr{
             GltfNode(const std::string& path, const std::string& material_file_path = "",const std::string& name = "");
             virtual ~GltfNode();
             inline bool is_valid() const { return _is_valid; };
+            inline const std::string& get_error() const { return _error; };
             // virtual
             bool save_external_material();
 
@@ -55,10 +56,18 @@ namespace zr{
             void try_parse_animations(const cgltf_node* node, std::shared_ptr<sg::Node> sg_node);
             void parse_animation_channel(const cgltf_animation_channel& channel,
                                          std::shared_ptr<AnimationChannel> sg_channel);
-            const std::string& get_uri_data(const std::string& uri);
+            const uint8_t* buffer_data(const cgltf_buffer* buffer) const;
             std::string create_sub_node_name(uint32_t idx);
             uint32_t get_node_idx(const cgltf_node* node);
-            std::shared_ptr<sg::Texture> get_texture(cgltf_texture* gltf_tex);
+            std::shared_ptr<Texture> get_texture(cgltf_texture* gltf_tex);
+            std::shared_ptr<Texture> get_fallback_texture();
+            void register_skin_node(const cgltf_node* gltf_node,
+                                    const std::shared_ptr<sg::Node>& renderable_node);
+            bool append_synthetic_attribute(std::shared_ptr<StaticMesh> sg_mesh,
+                                            VertexAttribute attribute,
+                                            uint32_t vertex_count,
+                                            const float* values,
+                                            uint32_t value_count);
 
             bool apply_material_package(const std::string& package_path);
             bool apply_material_entry(
@@ -78,7 +87,10 @@ namespace zr{
             std::string _base_dir;
             std::string _material_path;
             std::string _gltf_path;
-            std::map<std::string, std::string> _external_data_map;
+            std::string _gltf_file_data;
+            std::string _error;
+            std::vector<std::shared_ptr<std::vector<uint8_t>>> _owned_buffers;
+            std::shared_ptr<sg::Texture> _fallback_texture;
             std::vector<std::vector<std::shared_ptr<sg::Node>>> _skin_nodes_arr;
             std::map<std::string, std::shared_ptr<sg::Texture>> _tex_map;
         };

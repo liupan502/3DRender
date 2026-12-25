@@ -38,6 +38,7 @@ namespace rhi {
             VkDevice _device{VK_NULL_HANDLE};
             VkDescriptorSetLayout _vk_layout{VK_NULL_HANDLE};
             std::vector<VkDescriptorPool> _vk_pools;
+            std::vector<uint32_t> _vk_pool_allocated;
         };
     };
 

@@ -329,10 +329,16 @@ namespace rhi {
         RenderTargetClearInfo ci;
     };
 
+    enum class IndexFormat : uint8_t {
+        UINT16 = 0,
+        UINT32 = 1,
+    };
+
     struct RenderPrimitive {
         std::vector<VertexBuffer> vtx_bufs;
         std::shared_ptr<Buffer> idx_buf;
         std::shared_ptr<DescriptorSet> desc_set;
+        IndexFormat index_format = IndexFormat::UINT16;
     };
 
     struct DescriptorBindingInfo {
