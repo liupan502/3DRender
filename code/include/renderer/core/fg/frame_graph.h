@@ -16,6 +16,7 @@ namespace zr {
     }
     namespace core {
         class RenderCache;
+        struct CameraInfo;
 
         class RenderGraph {
             private:
@@ -45,7 +46,9 @@ namespace zr {
             }
             bool contains_tex_res(const std::string& name) const;
 
-            void execute(sg::Scene& scene, RenderCache& cache);
+            void execute(sg::Scene& scene, RenderCache& cache,
+                         const CameraInfo* camera_info = nullptr,
+                         uint32_t frame_id = 0);
 
             inline bool need_bake() const {
                 return _need_bake;
@@ -54,10 +57,6 @@ namespace zr {
                 return _compiled;
             }
 
-            void add_image_view(const std::string& tex_name, std::shared_ptr<ImageView> img_view);
-            std::shared_ptr<ImageView> get_image_view(const std::string& tex_name);
-
-            std::shared_ptr<rhi::Texture> get_image(const std::string& img_name, uint8_t idx = 0);
             rhi::TextureRef get_texture_handle(const std::string& tex_name);
 
             void set_swapchain_texture(rhi::TextureRef tex);
@@ -141,8 +140,6 @@ namespace zr {
             std::vector<std::vector<rhi::TextureLayout>> _slot_layouts;
             uint32_t _frames_in_flight{1};
 
-            std::shared_ptr<ImageView> _unused_image_view;
-            std::unordered_map<std::string, std::shared_ptr<ImageView>> _image_view_map;
             rhi::TextureRef _swapchain_texture_override;
         };
     }

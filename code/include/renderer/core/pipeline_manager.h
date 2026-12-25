@@ -6,7 +6,6 @@
 
 #include <memory>
 #include <map>
-#include <vulkan/vulkan.h>
 
 #include "pipeline.h"
 #include <scenegraph/components/mesh.h>
@@ -19,10 +18,8 @@ namespace zr{
 
     namespace core{
 
-        class FgRenderPass;
-
-        typedef std::shared_ptr<Pipeline> (*CreatePipelineFunc)(rhi::RHI& rhi, PipelineFeature feature,
-                     std::shared_ptr<FgRenderPass> renderpass, uint16_t subpass_idx);
+        typedef std::shared_ptr<Pipeline> (*CreatePipelineFunc)(rhi::RHI& rhi,
+                                                                PipelineFeature feature);
 
         class PipelineManager{
         public:

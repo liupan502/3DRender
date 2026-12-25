@@ -15,15 +15,13 @@ namespace zr{
             float alpha;
         };
 
-        class ImageView;
-        
         class TaaRenderer : public QuadRenderer {
             public:
                 static glm::vec2 halton(uint8_t idx);
 
             public:
                 TaaRenderer();
-                virtual CreatePipelineFunc get_pipeline_creator() override;
+                virtual CreatePipelineFunc get_pipeline_creator() const override;
 
                 inline void set_frame_size(const glm::vec2& frame_size) { _frame_size = frame_size; };
 
@@ -39,10 +37,10 @@ namespace zr{
                 inline void set_filter_width(float filter_width) { _filter_width = filter_width ;};
                 inline float get_filter_width() const { return _filter_width; };
 
-                virtual void render_scene(const RenderFrameContext& ctx, const PassResources& res) override;
+                virtual void execute(const RenderFrameContext& ctx, FgRenderPass& render_pass, const PassResources& res) override;
 
             protected:
-            virtual void prepare_desc(FgRenderPass* render_pass, const PassResources& res) override;    
+            virtual void prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass, const PassResources& res) override;
             void update_weights();
             void update_reproject_mat(sg::Scene* scene);
             private:

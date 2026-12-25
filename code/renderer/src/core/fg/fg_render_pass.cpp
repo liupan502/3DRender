@@ -1,19 +1,10 @@
 #include <core/fg/fg_render_pass.h>
 #include <core/fg/frame_graph.h>
 #include <core/pipeline_manager.h>
-#include <core/renderers/renderer_interface.h>
-#include <core/render_cache.h>
-#include <core/swapchain.h>
-#include <core/command_buffer.h>
-#include <core/render_pass.h>
-#include <core/image.h>
-#include <core/image_view.h>
-#include <core/framebuffer.h>
+#include <core/renderers/render_pass_module.h>
 #include <assert.h>
 #include <algorithm>
 
-#include <rhi/rhi_definitions.h>
-#include <rhi/rhi_resource.h>
 using namespace zr::core;
 
 bool FgRenderPass::add_color_input(const std::string& name) {
@@ -39,9 +30,7 @@ void FgRenderPass::add_color_output(const std::string &output_name, const rhi::A
     tex->set_write_pass(get_name());
 }
 
-FgRenderPass::~FgRenderPass() {
-    _render_pass = nullptr;
-}
+FgRenderPass::~FgRenderPass() = default;
 
 void FgRenderPass::add_reslove_output(const std::string &name, const rhi::AttachmentInfo &attachment_info) {
     assert(_fg->contains_tex_res(name) == false);
@@ -97,16 +86,29 @@ std::unordered_set<std::string> FgRenderPass::get_outputs() const {
 }
 
 void FgRenderPass::prepare(const PassResources& res, const RenderFrameContext& ctx) {
-    _setup_data.renderer_interface->prepare_renderpass(ctx, this, res);
+    if (_module) {
+        _module->prepare(ctx, *this, res);
+    }
 }
 
 void FgRenderPass::execute(const PassResources& res, const RenderFrameContext& ctx) {
-    _setup_data.renderer_interface->render_scene(ctx, res);
+    if (_module) {
+        _module->execute(ctx, *this, res);
+    }
 }
 
-void FgRenderPass::set_pipeline_mgr(std::shared_ptr<PipelineManager> mgr) {
-    // mgr->set_pipeline_create(_setup_data.renderer_interface->get_pipeline_creator());
-    // _setup_data.renderer_interface->set_pipeline_mgr(mgr);
+void FgRenderPass::set_module(std::shared_ptr<RenderPassModule> module) {
+    _module = std::move(module);
+    _pipeline_mgr.reset();
+    _gpu_state = PassGpuState{};
+}
+
+std::shared_ptr<PipelineManager> FgRenderPass::get_or_create_pipeline_manager(rhi::RHI& rhi) {
+    if (!_pipeline_mgr && _module) {
+        _pipeline_mgr = std::make_shared<PipelineManager>(rhi);
+        _pipeline_mgr->set_pipeline_create(_module->get_pipeline_creator());
+    }
+    return _pipeline_mgr;
 }
 
 rhi::SampleCount FgRenderPass::get_sample_count() {
@@ -132,17 +134,4 @@ std::vector<rhi::TextureRef> FgRenderPass::get_color_output_textures() {
         textures.push_back(_fg->get_texture_handle(name));
     }
     return textures;
-}
-
-std::vector<std::shared_ptr<ImageView>> FgRenderPass::extenal_get_views(const std::vector<std::string>& names) {
-    std::vector<std::shared_ptr<ImageView>> views;
-    if (!_fg) {
-        return views;
-    }
-
-     for (auto& view_name : names) {
-         auto view = _fg->get_image_view(view_name);
-        views.emplace_back(view);
-    }
-    return views;
 }

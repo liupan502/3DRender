@@ -1,9 +1,9 @@
 #include <core/renderers/light_renderer.h>
+#include <core/fg/fg_render_pass.h>
 #include <core/pipeline.h>
 #include <core/pipeline_manager.h>
 #include <core/buffer.h>
 #include <core/descriptor.h>
-#include <core/command_buffer.h>
 #include <core/render_cache.h>
 #include <scenegraph/scene_graph.h>
 #include <scenegraph/components/skin.h>
@@ -26,6 +26,70 @@ namespace {
 
 LightRenderer::LightRenderer() {
 
+}
+
+void LightRenderer::declare_pass(FgRenderPass& main_pass, const PassDeclareContext& ctx) {
+    const rhi::SampleCount samples = ctx.sample_count;
+    const rhi::SwapchainInfo swapchain_info = ctx.swapchain_info;
+
+    rhi::AttachmentInfo color_output_info{};
+    color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
+    color_output_info.depth = 1;
+    color_output_info.width = swapchain_info.width;
+    color_output_info.height = swapchain_info.height;
+    color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+    if (samples != rhi::SampleCount::SC_COUNT_1) {
+        color_output_info.img_usage |= rhi::TextureCreateFlagBit::Memoryless;
+    }
+    color_output_info.layer = 0;
+    color_output_info.level = 0;
+    color_output_info.samples = samples;
+    color_output_info.color_clear_val = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    color_output_info.is_reused = false;
+    color_output_info.img_name = "main_pass_color_output_img";
+
+    std::string pass_name = "main_pass_color_output";
+    if (samples != rhi::SampleCount::SC_COUNT_1) {
+        pass_name = "tmp_main_pass_color_output";
+    } else {
+        color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+    }
+    main_pass.add_color_output(pass_name, color_output_info);
+
+    rhi::AttachmentInfo velocity_output_info{};
+    velocity_output_info.fmt = rhi::ColorFormat::R16G16_SFLOAT;
+    velocity_output_info.depth = 1;
+    velocity_output_info.width = swapchain_info.width;
+    velocity_output_info.height = swapchain_info.height;
+    velocity_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+    velocity_output_info.layer = 0;
+    velocity_output_info.level = 0;
+    velocity_output_info.samples = samples;
+    velocity_output_info.color_clear_val = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    velocity_output_info.is_reused = false;
+    velocity_output_info.img_name = "main_pass_velocity_output_img";
+    velocity_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+    main_pass.add_color_output("main_pass_velocity_output", velocity_output_info);
+
+    if (samples != rhi::SampleCount::SC_COUNT_1) {
+        auto resolved_output_info = color_output_info;
+        resolved_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+        resolved_output_info.color_clear_val = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+        resolved_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+        resolved_output_info.img_name = "main_pass_resloved_output_img";
+        main_pass.add_reslove_output("main_pass_color_output", resolved_output_info);
+    }
+
+    auto depth_stencil_info = color_output_info;
+    depth_stencil_info.fmt = rhi::ColorFormat::D32_SFLOAT;
+    depth_stencil_info.img_usage = rhi::TextureCreateFlagBit::DepthStencilTargetable | 0;
+    depth_stencil_info.depth_clear_val = 1.0f;
+    depth_stencil_info.stencil_clear_val = 0;
+    depth_stencil_info.store_op = rhi::AttachmentStoreOp::ASO_DONT_CARE;
+    depth_stencil_info.img_name = "main_pass_depth_stencil_output_img";
+    depth_stencil_info.is_reused = false;
+    main_pass.add_depth_stencil_output("main_pass_depth_stencil_output",
+                                        depth_stencil_info);
 }
 
 void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node,
@@ -168,33 +232,34 @@ void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node,
 
 }
 
-void LightRenderer::prepare_renderpass(const RenderFrameContext& ctx, FgRenderPass* renderpass, const PassResources& res) {
-    (void)ctx;
+void LightRenderer::prepare(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) {
     (void)renderpass;
     (void)res;
-    try_init_uniform_buffers();
+    if (ctx.rhi) {
+        try_init_uniform_buffers(*ctx.rhi);
+    }
 }
 
-void LightRenderer::try_init_uniform_buffers() {
-    if (_velocity_uniform_buf || !_rhi) {
+void LightRenderer::try_init_uniform_buffers(rhi::RHI& rhi) {
+    if (_velocity_uniform_buf) {
         return;
     }
 
-    _velocity_uniform_buf = std::make_shared<UniformBuffer>(*_rhi, 25,
+    _velocity_uniform_buf = std::make_shared<UniformBuffer>(rhi, 25,
                     sizeof(core::VelocityUniformBufferObject), 500);
 
-    _light_counts_buf = std::make_shared<UniformBuffer>(*_rhi, 19, sizeof(CustomLightGlobals));
+    _light_counts_buf = std::make_shared<UniformBuffer>(rhi, 19, sizeof(CustomLightGlobals));
 }
 
-UniformBufferObject LightRenderer::create_uniform_buffer_obj(std::shared_ptr<sg::Node> node, 
-            std::shared_ptr<sg::Camera> camera) {
+UniformBufferObject LightRenderer::create_uniform_buffer_obj(const RenderFrameContext& ctx,
+            std::shared_ptr<sg::Node> node, std::shared_ptr<sg::Camera> camera) {
     
     glm::mat4 view = camera->get_view();
     glm::mat4 proj = camera->get_projection();
 
-    if (_camera_info && node->is_jitter()) {
-        view = _camera_info->view_mat;
-        proj = _camera_info->proj_mat;
+    if (ctx.camera_info && node->is_jitter()) {
+        view = ctx.camera_info->view_mat;
+        proj = ctx.camera_info->proj_mat;
     }
 
     UniformBufferObject ubo(node->get_component<sg::Transform>()->get_world_matrix(),
@@ -203,7 +268,8 @@ UniformBufferObject LightRenderer::create_uniform_buffer_obj(std::shared_ptr<sg:
     return ubo;
 }
 
-std::shared_ptr<Pipeline> LightRenderer::get_pipeline(std::shared_ptr<sg::Node> node,
+std::shared_ptr<Pipeline> LightRenderer::get_pipeline(const RenderFrameContext& ctx,
+            std::shared_ptr<sg::Node> node,
             const LightInfo& light_info, rhi::SampleCount sample_count,
             uint32_t color_attachment_count, int cull_mode_override) {
     std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
@@ -220,7 +286,7 @@ std::shared_ptr<Pipeline> LightRenderer::get_pipeline(std::shared_ptr<sg::Node> 
             node_light_info = core::LightInfo{};
         }
     }
-    auto pipeline = get_pipeline_mgr()->get_pipeline(node_light_info, material,
+    auto pipeline = ctx.pipeline_mgr->get_pipeline(node_light_info, material,
                                                                         node->get_mesh()->get_vtx_attrs(),
                                                                         sample_count, color_attachment_count,
                                                                         cull_mode_override);
@@ -228,9 +294,10 @@ std::shared_ptr<Pipeline> LightRenderer::get_pipeline(std::shared_ptr<sg::Node> 
 
 }
 
-void LightRenderer::render_scene(const RenderFrameContext& ctx,
-            const PassResources& res) {
-    if (!ctx.scene || !ctx.cache || !ctx.rhi || !_rhi) {
+void LightRenderer::execute(const RenderFrameContext& ctx,
+            FgRenderPass& renderpass, const PassResources& res) {
+    (void)renderpass;
+    if (!ctx.scene || !ctx.cache || !ctx.rhi) {
         return;
     }
     sg::Scene* scene = ctx.scene;
@@ -351,7 +418,7 @@ void LightRenderer::render_scene(const RenderFrameContext& ctx,
 
             auto node = node_arrs[i][0];
             std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-            auto pipeline = get_pipeline(node, light_info, sample_count, color_attachment_count,
+            auto pipeline = get_pipeline(ctx, node, light_info, sample_count, color_attachment_count,
                                          cull_mode_override);
             std::shared_ptr<core::DescriptorSet> desc_set = cache.get_descriptor_set(*node, *pipeline);
 
@@ -388,7 +455,7 @@ void LightRenderer::render_scene(const RenderFrameContext& ctx,
                 desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{_velocity_uniform_buf}, 1, j);            
 
                 auto node_ubo = cache.get_node_uniform_buffer(*node_arrs[i][j]);
-                auto ubo = create_uniform_buffer_obj(node_arrs[i][j], camera);
+                auto ubo = create_uniform_buffer_obj(ctx, node_arrs[i][j], camera);
                 node_ubo->update((const uint8_t*) &ubo, sizeof(core::UniformBufferObject), 0, false);
                 desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{node_ubo}, 1, j);
                 ++active_idx;
@@ -399,7 +466,7 @@ void LightRenderer::render_scene(const RenderFrameContext& ctx,
         for (uint16_t i = 0; i < node_arrs.size(); i++) {
 
             auto node = node_arrs[i][0];
-            auto pipeline = get_pipeline(node, light_info, sample_count, color_attachment_count,
+            auto pipeline = get_pipeline(ctx, node, light_info, sample_count, color_attachment_count,
                                          cull_mode_override);
             uint16_t instance_count = node_arrs[i].size();
             auto desc_set = cache.get_descriptor_set(*node, *pipeline);
@@ -434,11 +501,9 @@ void LightRenderer::render_scene(const RenderFrameContext& ctx,
     }
 }
 
-CreatePipelineFunc LightRenderer::get_pipeline_creator() {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature,
-                               std::shared_ptr<FgRenderPass> fg_renderpass ,
-                               uint16_t subpass_idx) -> std::shared_ptr<Pipeline>{
-        return std::make_shared<BasePipeline>(rhi, fg_renderpass, subpass_idx, feature);
+CreatePipelineFunc LightRenderer::get_pipeline_creator() const {
+    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) -> std::shared_ptr<Pipeline>{
+        return std::make_shared<BasePipeline>(rhi, feature);
     };
 
     return cp;

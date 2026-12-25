@@ -11,7 +11,6 @@ namespace zr {
     namespace core {
         class Device;
         class Image;
-        class ImageView;
         class PhysicalDevice;
         struct SwapchainProperies{
             VkSwapchainKHR old_swapchain;
@@ -33,13 +32,11 @@ namespace zr {
             inline bool valid() const { return _valid; }
             inline VkSwapchainKHR get() { return _vk_swapchain; };
             inline VkFormat get_suitable_format() const { return _suitable_fmt.format;};
-            inline const std::vector<std::shared_ptr<ImageView>>& get_display_image_views() const {
-                    return _display_image_views;};
             inline const std::vector<std::shared_ptr<Image>>& get_display_images() const {
                 return _display_images;
             }
             inline VkExtent2D get_display_size() const { return _display_size; };
-            inline uint32_t  len() const { return _display_image_views.size();};
+            inline uint32_t  len() const { return static_cast<uint32_t>(_display_images.size());};
 
             virtual ~Swapchain();
 
@@ -57,7 +54,6 @@ namespace zr {
             std::shared_ptr<Device> _device;
             // PhysicalDevice* _physical_device;
             std::vector<std::shared_ptr<Image>> _display_images;
-            std::vector<std::shared_ptr<ImageView>> _display_image_views;
             VkSurfaceFormatKHR _suitable_fmt{};
             VkExtent2D _display_size{};
             bool _valid{false};

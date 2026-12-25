@@ -11,7 +11,6 @@ add_library(z_renderer
         #SHARED#
         #renderer
         src/render_context.cpp
-        src/render_frame.cpp
         src/render_target.cpp
         src/renderer.cpp
 
@@ -54,12 +53,9 @@ add_library(z_renderer
         src/core/command_pool.cpp
         src/core/descriptor.cpp
         src/core/material_package.cpp
-        src/core/framebuffer.cpp
         src/core/image.cpp
-        src/core/image_view.cpp
         src/core/physical_device.cpp
         src/core/pipeline.cpp
-        src/core/render_pass.cpp
         src/core/shader_module.cpp
         src/core/swapchain.cpp
         src/core/instance.cpp
@@ -67,7 +63,6 @@ add_library(z_renderer
         src/core/vk_common.cpp
         src/core/queue.cpp
         src/core/pipeline_manager.cpp
-        src/core/renderers/renderer_interface.cpp
         src/core/renderers/light_renderer.cpp
         src/core/renderers/quad_renderer.cpp
         src/core/renderers/bloom.cpp
@@ -85,6 +80,7 @@ add_library(z_renderer
         src/core/fg/frame_graph.cpp
         src/core/fg/fg_render_pass.cpp
         src/core/fg/fg_render_resource.cpp
+        src/core/fg/pipeline_profile.cpp
 
         src/core/render_cache.cpp
 

@@ -37,12 +37,12 @@ namespace zr {
 
         class TransmittanceLutRenderer : public QuadRenderer {
             public:
-            virtual CreatePipelineFunc get_pipeline_creator() override;
+            virtual CreatePipelineFunc get_pipeline_creator() const override;
             inline void set_sky_render_info(const SkyRenderInfo& info) { 
                 _info = info;
             }
             protected:
-            virtual void prepare_desc(FgRenderPass* render_pass, const PassResources& res) override;
+            virtual void prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass, const PassResources& res) override;
 
             protected:
             SkyRenderInfo _info;
@@ -51,12 +51,12 @@ namespace zr {
 
         class SkyViewLutRenderer : public QuadRenderer {
             public:
-            virtual CreatePipelineFunc get_pipeline_creator() override;
+            virtual CreatePipelineFunc get_pipeline_creator() const override;
             inline void set_sky_render_info(const SkyRenderInfo& info) {
                 _info = info;
             }
             protected:
-            virtual void prepare_desc(FgRenderPass* render_pass, const PassResources& res) override;
+            virtual void prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass, const PassResources& res) override;
 
             protected:
             SkyRenderInfo _info;

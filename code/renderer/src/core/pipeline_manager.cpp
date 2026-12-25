@@ -31,9 +31,9 @@ std::shared_ptr<Pipeline> PipelineManager::get_pipeline(LightInfo light_info,
 
 std::shared_ptr<Pipeline> PipelineManager::create_pipeline(PipelineFeature feature) {
     if (_create_pipeline == nullptr) {
-        return std::make_shared<BasePipeline>(*_rhi, /*_fg_render_pass.lock()*/ nullptr, 0, feature);
+        return std::make_shared<BasePipeline>(*_rhi, feature);
     }
-    return _create_pipeline(*_rhi, feature, /*_fg_render_pass.lock(), _subpass_idx*/ nullptr, 0);
+    return _create_pipeline(*_rhi, feature);
 }
 
 

@@ -21,12 +21,19 @@ namespace zr {
         class UniformBuffer;
         class DescriptorSet;
         class Pipeline;
+        class PipelineManager;
+        struct CameraInfo;
 
         struct RenderFrameContext {
             rhi::RHI* rhi{nullptr};
             class RenderCache* cache{nullptr};
             sg::Scene* scene{nullptr};
             sg::Camera* camera{nullptr};
+            const CameraInfo* camera_info{nullptr};
+            PipelineManager* pipeline_mgr{nullptr};
+            uint32_t frame_id{0};
+            uint32_t graph_width{0};
+            uint32_t graph_height{0};
         };
 
         class RenderCache {

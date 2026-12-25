@@ -1,6 +1,7 @@
 #include <core/fg/frame_graph.h>
 #include <core/render_cache.h>
-#include <core/renderers/renderer_interface.h>
+#include <core/renderers/render_pass_module.h>
+#include <core/pipeline_manager.h>
 #include <scenegraph/scene.h>
 #include <scenegraph/components/camera.h>
 #include <rhi/rhi.h>
@@ -63,7 +64,6 @@ void RenderGraph::reset() {
     _image_plans.clear();
     _pools.clear();
     _pass_plans.clear();
-    _image_view_map.clear();
     _swapchain_pass_name.clear();
     _swapchain_pass_names.clear();
     _swapchain_texture_override.reset();
@@ -849,7 +849,8 @@ std::shared_ptr<rhi::RenderTarget> RenderGraph::get_or_create_render_target(
     return targets[slot];
 }
 
-void RenderGraph::execute(sg::Scene& scene, RenderCache& cache) {
+void RenderGraph::execute(sg::Scene& scene, RenderCache& cache,
+                          const CameraInfo* camera_info, uint32_t frame_id) {
     if (!_rhi) {
         return;
     }
@@ -872,6 +873,8 @@ void RenderGraph::execute(sg::Scene& scene, RenderCache& cache) {
     ctx.cache = &cache;
     ctx.scene = &scene;
     ctx.camera = scene.get_active_camera().get();
+    ctx.camera_info = camera_info;
+    ctx.frame_id = frame_id;
 
     for (const auto& pass_name : _ordered_passes) {
         auto pass_it = _render_pass_map.find(pass_name);
@@ -907,11 +910,7 @@ void RenderGraph::execute(sg::Scene& scene, RenderCache& cache) {
 
         res.render_target = get_or_create_render_target(plan, slot);
 
-        auto& setup_data = pass->get_setup_data();
-        if (setup_data.renderer_interface) {
-            setup_data.renderer_interface->set_rhi(_rhi);
-            setup_data.renderer_interface->set_render_cache(&cache);
-        }
+        ctx.pipeline_mgr = pass->get_or_create_pipeline_manager(*_rhi).get();
         pass->prepare(res, ctx);
 
         if (res.render_target) {
@@ -981,19 +980,6 @@ int RenderGraph::pool_index_for_image(const std::string& img_name) const {
     return it->second.pool_index;
 }
 
-void RenderGraph::add_image_view(const std::string& tex_name,
-                                 std::shared_ptr<ImageView> img_view) {
-    _image_view_map[tex_name] = std::move(img_view);
-}
-
-std::shared_ptr<ImageView> RenderGraph::get_image_view(const std::string& tex_name) {
-    auto it = _image_view_map.find(tex_name);
-    if (it == _image_view_map.end()) {
-        return nullptr;
-    }
-    return it->second;
-}
-
 rhi::TextureRef RenderGraph::get_texture_handle(const std::string& tex_name) {
     if (!_rhi) {
         return nullptr;
@@ -1005,23 +991,4 @@ rhi::TextureRef RenderGraph::get_texture_handle(const std::string& tex_name) {
 
 void RenderGraph::set_swapchain_texture(rhi::TextureRef tex) {
     _swapchain_texture_override = std::move(tex);
-}
-
-std::shared_ptr<rhi::Texture> RenderGraph::get_image(const std::string& img_name, uint8_t idx) {
-    auto it = _image_plans.find(img_name);
-    if (it == _image_plans.end()) {
-        return nullptr;
-    }
-    if (it->second.swapchain_import) {
-        return _rhi ? _rhi->get_swapchain_texture() : nullptr;
-    }
-    if (it->second.pool_index < 0 ||
-        static_cast<size_t>(it->second.pool_index) >= _pools.size()) {
-        return nullptr;
-    }
-    const auto& textures = _pools[it->second.pool_index].textures;
-    if (textures.empty()) {
-        return nullptr;
-    }
-    return textures[idx % textures.size()];
 }

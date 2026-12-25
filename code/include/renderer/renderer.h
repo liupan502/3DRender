@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include <rhi/rhi.h>
 
@@ -19,6 +20,7 @@ namespace zr {
         rhi::SampleCount samples = rhi::SampleCount::SC_COUNT_8;
         uint32_t frames_in_flight = 2;
         bool enable_validation = true;
+        std::string profile = "default";
     };
 
     enum class FrameResult {

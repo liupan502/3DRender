@@ -1,29 +1,22 @@
 #pragma once
 #include <vector>
-#include <unordered_map>
 #include <unordered_set>
 #include <string>
-#include <vector>
-
 #include <memory>
 
 #include <rhi/rhi_definitions.h>
 #include <rhi/rhi_resource.h>
 #include <rhi/rhi.h>
+
 namespace zr {
 
     namespace core {
         class FgRenderTextureResource;
         class RenderGraph;
-        class RendererInterface;
+        class RenderPassModule;
         class PipelineManager;
-        class CommandBuffer;
-        class ImageView;
-        class Device;
-        class RenderPass;
-        class Swapchain;
-        class Image;
-        class Framebuffer;
+        class Pipeline;
+        class DescriptorSet;
         struct RenderFrameContext;
 
         struct PassResources {
@@ -31,9 +24,10 @@ namespace zr {
             rhi::RenderTargetRef render_target;
         };
 
-        class FgRenderpassSetupData{
-        public:
-            std::shared_ptr<RendererInterface> renderer_interface;
+        struct PassGpuState {
+            std::shared_ptr<Pipeline> pipeline;
+            std::shared_ptr<DescriptorSet> descriptor_set;
+            rhi::SampleStateRef sampler;
         };
 
         class FgRenderPass {
@@ -52,23 +46,6 @@ namespace zr {
             void prepare(const PassResources& res, const RenderFrameContext& ctx);
             void execute(const PassResources& res, const RenderFrameContext& ctx);
             std::unordered_set<std::string> get_outputs() const;
-            void set_pipeline_mgr(std::shared_ptr<PipelineManager> mgr);
-
-            inline std::vector<std::shared_ptr<ImageView>> get_color_input_views() {
-                return extenal_get_views(_color_inputs);
-            }
-
-            inline std::vector<std::shared_ptr<ImageView>> get_depth_stencil_views() {
-                return extenal_get_views(_depth_stencil_inputs);
-            }
-
-            inline std::vector<std::shared_ptr<ImageView>> get_input_views() {
-                return extenal_get_views(_inputs);
-            }
-
-            inline std::vector<std::shared_ptr<ImageView>> get_color_output_views() {
-                return extenal_get_views(_color_outputs);
-            }
 
             std::vector<rhi::TextureRef> get_color_output_textures();
 
@@ -100,24 +77,23 @@ namespace zr {
                 return _name;
             }
 
-            inline void set_setup_data(const FgRenderpassSetupData& setup_data) {
-                _setup_data = setup_data;
+            void set_module(std::shared_ptr<RenderPassModule> module);
+            inline std::shared_ptr<RenderPassModule> get_module() const {
+                return _module;
             }
 
-            inline FgRenderpassSetupData& get_setup_data() {
-                return _setup_data;
+            std::shared_ptr<PipelineManager> get_or_create_pipeline_manager(rhi::RHI& rhi);
+
+            inline PassGpuState& gpu_state() {
+                return _gpu_state;
+            }
+
+            inline const PassGpuState& gpu_state() const {
+                return _gpu_state;
             }
 
             inline const std::vector<std::string>& get_texture_samples() {
                 return _texture_samples;
-            }
-
-            inline std::shared_ptr<RenderPass> get_render_pass() const {
-                return _render_pass;
-            }
-
-            inline void set_render_pass(std::shared_ptr<RenderPass> render_pass) {
-                _render_pass = render_pass;
             }
 
             rhi::SampleCount get_sample_count();
@@ -125,10 +101,7 @@ namespace zr {
             rhi::Extent2D get_display_size();
 
             protected:
-            std::vector<std::shared_ptr<ImageView>> extenal_get_views(const std::vector<std::string>& names);
-
             private:
-            FgRenderpassSetupData _setup_data;
             RenderGraph* _fg;
             std::string _name;
             std::vector<std::string> _depth_stencil_inputs;
@@ -138,7 +111,9 @@ namespace zr {
             std::vector<std::string> _depth_stencil_outputs;
             std::vector<std::string> _resloved_outputs;
             std::vector<std::string> _texture_samples;
-            std::shared_ptr<RenderPass> _render_pass;
+            std::shared_ptr<RenderPassModule> _module;
+            std::shared_ptr<PipelineManager> _pipeline_mgr;
+            PassGpuState _gpu_state;
         };
     }
 }

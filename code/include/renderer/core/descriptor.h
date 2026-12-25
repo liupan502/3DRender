@@ -21,7 +21,6 @@ namespace zr {
         class CommandBuffer;
         class PipelineLayout;
         class PipelineFeature;
-        class ImageView;
         class Sampler;
 
         

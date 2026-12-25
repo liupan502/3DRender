@@ -11,7 +11,6 @@
 
 namespace zr {
     namespace core {
-        class ImageView;
         class Device;
         class CommandBuffer;
         class Image {

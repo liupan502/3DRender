@@ -2,8 +2,6 @@
 #include <core/fg/fg_render_pass.h>
 #include <core/buffer.h>
 #include <core/descriptor.h>
-#include <core/image_view.h>
-#include <core/sampler.h>
 #include <core/render_cache.h>
 #include <scenegraph/scene_graph.h>
 
@@ -52,10 +50,8 @@ glm::vec2 TaaRenderer::halton(uint8_t idx) {
     return sHaltonSamples[idx & 0xFu];
 }
 
-CreatePipelineFunc TaaRenderer::get_pipeline_creator() {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature,
-                     std::shared_ptr<FgRenderPass> renderpass ,
-                     uint16_t subpass_idx) ->std::shared_ptr<Pipeline> {
+CreatePipelineFunc TaaRenderer::get_pipeline_creator() const {
+    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) ->std::shared_ptr<Pipeline> {
         
         std::map<std::string, std::string> shader_path_map;
         shader_path_map.insert({"vert", "shaders/spv/quad.vert.spv"});
@@ -98,32 +94,34 @@ CreatePipelineFunc TaaRenderer::get_pipeline_creator() {
         binding_info_velocity_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_velocity_sample);  
 
-        return std::make_shared<QuadPipeline>(rhi, renderpass, subpass_idx, feature, shader_path_map, binding_infos);
+        return std::make_shared<QuadPipeline>(rhi, feature, shader_path_map, binding_infos);
     };
 
 
     return cp;                 
 }
 
-void TaaRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& res) {
-    if (!_desc_set) {
-        _pipeline = get_pipeline_mgr()->get_pipeline(LightInfo(), nullptr,
+void TaaRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass,
+                               const PassResources& res) {
+    auto& state = render_pass.gpu_state();
+    if (!state.descriptor_set) {
+        state.pipeline = ctx.pipeline_mgr->get_pipeline(LightInfo(), nullptr,
                                     std::vector<std::vector<sg::VertexAttribute>>(),
                                     res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
                                     res.render_target ? res.render_target->get_color_attachment_count() : 1);
-        _desc_set = _pipeline->get_available_desc_set();
+        state.descriptor_set = state.pipeline->get_available_desc_set();
     }
 
     if (!_taa_info_uniform_buf) {
-        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(*_rhi, 3, sizeof(TaaInfo));
+        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(*ctx.rhi, 3, sizeof(TaaInfo));
     }
 
-    if (!_sampler && _rhi) {
-        _sampler = _rhi->create_sample_state({});
+    if (!state.sampler && ctx.rhi) {
+        state.sampler = ctx.rhi->create_sample_state({});
     }
-    auto sampler = _sampler;
+    auto sampler = state.sampler;
     if (res.input_textures.size() > 0) {
-        _desc_set->update_desc_set_texture(sampler, res.input_textures[0], 0);
+        state.descriptor_set->update_desc_set_texture(sampler, res.input_textures[0], 0);
     }
 
     // auto depth_view = res.input_textures.size() > 1 ? res.input_textures[1] : nullptr;
@@ -133,17 +131,17 @@ void TaaRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& r
     auto history = _history_img_view ? _history_img_view : view;
     // history = view;
     if (history) {
-        _desc_set->update_desc_set_texture(sampler, history, 2);
+        state.descriptor_set->update_desc_set_texture(sampler, history, 2);
     }
 
     if (res.input_textures.size() > 1) {
-        _desc_set->update_desc_set_texture(sampler, res.input_textures[1], 4);
+        state.descriptor_set->update_desc_set_texture(sampler, res.input_textures[1], 4);
     }
 
     _taa_info.alpha = 0.05f;
 
     update_weights();
-    auto color_outputs = render_pass->get_color_output_textures();
+    auto color_outputs = render_pass.get_color_output_textures();
     if (color_outputs.size() > 0) {
         _history_img_view = color_outputs[0];
     }
@@ -151,13 +149,13 @@ void TaaRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& r
     reset_viewport(render_pass);
 }
 
-void TaaRenderer::render_scene(const RenderFrameContext& ctx,
-            const PassResources& res) {
+void TaaRenderer::execute(const RenderFrameContext& ctx,
+            FgRenderPass& render_pass, const PassResources& res) {
     update_reproject_mat(ctx.scene);
     _taa_info_uniform_buf->update((const uint8_t*)(&_taa_info), sizeof(TaaInfo));
-    _desc_set->update_desc_set_buffer({_taa_info_uniform_buf});
+    render_pass.gpu_state().descriptor_set->update_desc_set_buffer({_taa_info_uniform_buf});
 
-    QuadRenderer::render_scene(ctx, res);
+    QuadRenderer::execute(ctx, render_pass, res);
 
     if (_is_first_frame) {
         _is_first_frame = false;

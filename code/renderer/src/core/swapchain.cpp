@@ -83,7 +83,6 @@ Swapchain::Swapchain(std::shared_ptr<Device> device, VkFormat target_format,
 }
 
 void Swapchain::init_display() {
-    _display_image_views.clear();
     _display_images.clear();
     uint32_t count = 0;
     CALL_VK(vkGetSwapchainImagesKHR(_device->get_device(), _vk_swapchain, &count, nullptr));
@@ -92,11 +91,6 @@ void Swapchain::init_display() {
     vkGetSwapchainImagesKHR(_device->get_device(), _vk_swapchain, &count, images.data());
     for (auto& image : images) {
         _display_images.push_back(std::make_shared<Image>(_device, image));
-    }
-
-    for (auto& display_image : _display_images) {
-        _display_image_views.push_back(std::make_shared<ImageView>(_device,
-                display_image,  _suitable_fmt.format, VK_IMAGE_VIEW_TYPE_2D));
     }
 }
 
