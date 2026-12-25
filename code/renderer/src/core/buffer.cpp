@@ -140,8 +140,9 @@ void Buffer::update(const uint8_t *data, size_t size, size_t offset, bool do_unm
     }
 }
 
-UniformBuffer::UniformBuffer(uint32_t binding_idx,
+UniformBuffer::UniformBuffer(rhi::RHI& rhi, uint32_t binding_idx,
                              uint32_t size, uint32_t element_count) :
+                             _rhi(&rhi),
                              _element_count(element_count),
                              _binding_idx(binding_idx), _data_size(size){
 
@@ -153,7 +154,7 @@ UniformBuffer::UniformBuffer(uint32_t binding_idx,
 
 void UniformBuffer::update(const uint8_t* data, size_t size, 
             size_t offset, bool do_unmap) {
-    rhi::rhi_instance->update_buffer(_hw_buffers[_active_element_idx], (void*)data, size, offset);
+    _rhi->update_buffer(_hw_buffers[_active_element_idx], (void*)data, size, offset);
 }
 
 void UniformBuffer::create_handles(uint32_t size) {
@@ -162,7 +163,7 @@ void UniformBuffer::create_handles(uint32_t size) {
         rhi::BufferCreateInfo ci;
         ci.size = size;
         ci.usage = rhi::BufferUsageFlagBit::UniformBuffer | 0;
-        auto buf = rhi::rhi_instance->create_buffer(ci);
+        auto buf = _rhi->create_buffer(ci);
         _hw_buffers.emplace_back(buf);
     }
 }

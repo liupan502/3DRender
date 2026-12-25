@@ -68,7 +68,8 @@ namespace zr {
             PipelineFeature(LightInfo light_info, std::shared_ptr<sg::Material> material,
                             std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
                             rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_1,
-                            uint32_t color_attachment_count = 1);
+                            uint32_t color_attachment_count = 1,
+                            int cull_mode_override = -1);
 
             inline sg::Material::MaterialAbility get_material_ability() { return _material_ability;};
             inline LightInfo get_light_info() const { return _light_info;};
@@ -93,7 +94,7 @@ namespace zr {
         class Pipeline {
         public:
 
-            Pipeline(PipelineFeature feature);
+            Pipeline(rhi::RHI& rhi, PipelineFeature feature);
 
             bool create(std::shared_ptr<FgRenderPass> fg_render_pass, uint32_t subpass_idx,
                         std::shared_ptr<DescriptorLayout> desc_layout);
@@ -103,6 +104,7 @@ namespace zr {
             inline std::shared_ptr<PipelineLayout> get_pipeline_layout() { return _layout;};
 
             inline rhi::GraphicsPipelineRef get_rhi_pipeline() const { return _rhi_pipeline; };
+            inline rhi::RHI& rhi() const { return *_rhi; }
 
             std::shared_ptr<DescriptorSet> get_available_desc_set();
 
@@ -167,6 +169,7 @@ namespace zr {
             std::shared_ptr<DescriptorLayout> _desc_layout;
             std::shared_ptr<DescriptorPool> _desc_pool;
             std::shared_ptr<Device> _device;
+            rhi::RHI* _rhi{nullptr};
             PipelineFeature _feature;
 
 
@@ -186,7 +189,7 @@ namespace zr {
 
         class BasePipeline : public Pipeline {
         public:
-            BasePipeline(std::shared_ptr<FgRenderPass> render_pass, 
+            BasePipeline(rhi::RHI& rhi, std::shared_ptr<FgRenderPass> render_pass,
                          uint32_t subpass_idx, PipelineFeature feature);
 
             virtual ~BasePipeline() = default;

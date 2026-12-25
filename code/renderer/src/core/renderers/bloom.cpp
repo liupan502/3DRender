@@ -3,12 +3,13 @@
 #include <core/sampler.h>
 #include <scenegraph/components/material.h>
 #include <core/buffer.h>
+#include <core/descriptor.h>
 #include <rhi/rhi.h>
 
 using namespace zr::core;
 
 CreatePipelineFunc BloomDownSampleRenderer::get_pipeline_creator() {
-    CreatePipelineFunc cp = [](PipelineFeature feature,
+    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature,
                      std::shared_ptr<FgRenderPass> renderpass ,
                      uint16_t subpass_idx) -> std::shared_ptr<Pipeline>{
         std::map<std::string, std::string> shader_path_map;
@@ -31,7 +32,7 @@ CreatePipelineFunc BloomDownSampleRenderer::get_pipeline_creator() {
         binding_info_params.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_params);
 
-        return std::make_shared<QuadPipeline>(renderpass, subpass_idx, feature, shader_path_map, binding_infos);
+        return std::make_shared<QuadPipeline>(rhi, renderpass, subpass_idx, feature, shader_path_map, binding_infos);
     };
     return cp;
 }
@@ -44,15 +45,15 @@ void BloomDownSampleRenderer::prepare_desc(FgRenderPass* renderpass, const PassR
                                     res.render_target ? res.render_target->get_color_attachment_count() : 1);
         _desc_set = _pipeline->get_available_desc_set();
         
-        _param_uniform_buf = std::make_shared<UniformBuffer>(51, sizeof(Parameters)); 
+        _param_uniform_buf = std::make_shared<UniformBuffer>(*_rhi, 51, sizeof(Parameters));
     }
 
     if (!res.input_textures.empty()) {
-        if (!_sampler) {
+        if (!_sampler && _rhi) {
             rhi::SampleStateCreateInfo sampler_ci{};
             sampler_ci.address_u = rhi::SAM_CLAMP_EDGE;
             sampler_ci.address_v = rhi::SAM_CLAMP_EDGE;
-            _sampler = rhi::rhi_instance->create_sample_state(sampler_ci);
+            _sampler = _rhi->create_sample_state(sampler_ci);
         }
         _desc_set->update_desc_set_texture(_sampler, res.input_textures[0], 50);
     }
@@ -64,7 +65,7 @@ void BloomDownSampleRenderer::prepare_desc(FgRenderPass* renderpass, const PassR
 }
 
 CreatePipelineFunc BloomUpSampleRenderer::get_pipeline_creator() {
-    CreatePipelineFunc cp = [](PipelineFeature feature,
+    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature,
                      std::shared_ptr<FgRenderPass> renderpass ,
                      uint16_t subpass_idx) -> std::shared_ptr<Pipeline>{
         std::map<std::string, std::string> shader_path_map;
@@ -87,7 +88,7 @@ CreatePipelineFunc BloomUpSampleRenderer::get_pipeline_creator() {
         binding_info_params.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_params);
 
-        return std::make_shared<QuadPipeline>(renderpass, subpass_idx, feature, shader_path_map, binding_infos);
+        return std::make_shared<QuadPipeline>(rhi, renderpass, subpass_idx, feature, shader_path_map, binding_infos);
     };
     return cp;
 }
@@ -100,15 +101,15 @@ void BloomUpSampleRenderer::prepare_desc(FgRenderPass* renderpass, const PassRes
                                     res.render_target ? res.render_target->get_color_attachment_count() : 1);
         _desc_set = _pipeline->get_available_desc_set();
         
-        _param_uniform_buf = std::make_shared<UniformBuffer>(61, sizeof(Parameters)); 
+        _param_uniform_buf = std::make_shared<UniformBuffer>(*_rhi, 61, sizeof(Parameters));
     }
 
     if (!res.input_textures.empty()) {
-        if (!_sampler) {
+        if (!_sampler && _rhi) {
             rhi::SampleStateCreateInfo sampler_ci{};
             sampler_ci.address_u = rhi::SAM_CLAMP_EDGE;
             sampler_ci.address_v = rhi::SAM_CLAMP_EDGE;
-            _sampler = rhi::rhi_instance->create_sample_state(sampler_ci);
+            _sampler = _rhi->create_sample_state(sampler_ci);
         }
         _desc_set->update_desc_set_texture(_sampler, res.input_textures[0], 60);
     }

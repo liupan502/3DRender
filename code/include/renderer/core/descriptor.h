@@ -3,7 +3,6 @@
 //
 
 #pragma once
-#include <vulkan/vulkan.h>
 #include <vector>
 #include <memory>
 #include <map>
@@ -29,11 +28,11 @@ namespace zr {
         class DescriptorLayout {
 
         public:
-            DescriptorLayout(PipelineFeature feature);
+            DescriptorLayout(rhi::RHI& rhi, PipelineFeature feature);
 
-            DescriptorLayout();
+            DescriptorLayout(rhi::RHI& rhi);
 
-            DescriptorLayout(const std::vector<rhi::DescriptorBindingInfo>& binding_infos);
+            DescriptorLayout(rhi::RHI& rhi, const std::vector<rhi::DescriptorBindingInfo>& binding_infos);
 
             // inline VkDescriptorSetLayout get() const { return _vk_desc_set_layout;};
             // std::map<VkDescriptorType, uint32_t> get_types() const;
@@ -68,6 +67,7 @@ namespace zr {
             // std::vector<VkPushConstantRange> _push_constant_ranges;
             // VkDescriptorSetLayout _vk_desc_set_layout{VK_NULL_HANDLE};
 
+            rhi::RHI* _rhi{nullptr};
             std::vector<rhi::DescriptorBindingInfo> _binding_infos;
 
             rhi::DescriptorSetLayoutRef _rhi_layout;
@@ -77,8 +77,8 @@ namespace zr {
         class BaseDescriptorLayout : public DescriptorLayout {
 
         public:
-            BaseDescriptorLayout(PipelineFeature feature);
-            BaseDescriptorLayout();
+            BaseDescriptorLayout(rhi::RHI& rhi, PipelineFeature feature);
+            BaseDescriptorLayout(rhi::RHI& rhi);
             virtual ~BaseDescriptorLayout() = default;
 
         protected:
@@ -91,12 +91,10 @@ namespace zr {
 
         class DescriptorSet {
         public:
-            DescriptorSet(rhi::DescriptorSetLayoutRef layout) 
+            DescriptorSet(rhi::RHI& rhi, rhi::DescriptorSetLayoutRef layout)
+                : _rhi(&rhi)
             {
-                // _buffer_infos = std::vector<VkDescriptorBufferInfo>(100);
-                // _img_infos = std::vector<VkDescriptorImageInfo>(20);
-                // _samplers = std::vector<std::shared_ptr<Sampler>>(20);
-                _rhi_desc_set = rhi::rhi_instance->create_descriptor_set(layout);
+                _rhi_desc_set = _rhi->create_descriptor_set(layout);
             };
             // inline VkDescriptorSet get() const { return _vk_desc_set;};
 
@@ -104,8 +102,6 @@ namespace zr {
             //                             uint32_t desc_count = 1, uint32_t arr_len = 1);
 
             void update_desc_set_buffer(std::vector<std::shared_ptr<UniformBuffer>> buffers, uint32_t desc_count = 1, uint32_t dst_arr_ele = 0);
-
-            void update_desc_set_texture(std::shared_ptr<sg::Texture> texture, uint32_t binding_idx);
 
             void update_desc_set_texture(rhi::SampleStateRef sampler, rhi::TextureRef img_view, 
                                 uint32_t binding_idx);
@@ -130,6 +126,7 @@ namespace zr {
             uint16_t _img_current_idx = 0;
             std::vector<std::shared_ptr<Sampler>> _samplers;*/
 
+            rhi::RHI* _rhi{nullptr};
             rhi::DescriptorSetRef _rhi_desc_set = nullptr;
             rhi::DescriptorSetLayoutRef _rhi_desc_set_layout;
         };

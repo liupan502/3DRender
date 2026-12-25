@@ -21,16 +21,17 @@ namespace zr{
 
         class FgRenderPass;
 
-        typedef std::shared_ptr<Pipeline> (*CreatePipelineFunc)(PipelineFeature feature,
-                     std::shared_ptr<FgRenderPass> renderpass ,uint16_t subpass_idx);
+        typedef std::shared_ptr<Pipeline> (*CreatePipelineFunc)(rhi::RHI& rhi, PipelineFeature feature,
+                     std::shared_ptr<FgRenderPass> renderpass, uint16_t subpass_idx);
 
         class PipelineManager{
         public:
-            PipelineManager() : _create_pipeline(nullptr){ } ;
+            explicit PipelineManager(rhi::RHI& rhi) : _rhi(&rhi), _create_pipeline(nullptr) { } ;
             std::shared_ptr<Pipeline> get_pipeline(LightInfo light_info, std::shared_ptr<sg::Material> material,
                                                    std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
                                                    rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_1,
-                                                   uint32_t color_attachment_count = 1);
+                                                   uint32_t color_attachment_count = 1,
+                                                   int cull_mode_override = -1);
 
             inline void set_pipeline_create(CreatePipelineFunc cp) {
                 _create_pipeline = cp;
@@ -44,6 +45,7 @@ namespace zr{
 
            
             // VkExtent2D _display_size;
+            rhi::RHI* _rhi{nullptr};
             CreatePipelineFunc _create_pipeline;
             // std::map<std::string, std::shared_ptr<Pipeline>> _pipeline_map;
         };

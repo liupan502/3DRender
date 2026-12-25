@@ -1,6 +1,7 @@
 #pragma once
 #include <core/fg/frame_graph.h>
 #include <rhi/rhi_definitions.h>
+#include <rhi/rhi_resource.h>
 #include <vector>
 #include <memory>
 #include <render_context.h>
@@ -15,10 +16,14 @@
 #include <GLFW/glfw3.h>
 #endif
 
+namespace rhi {
+    class RHI;
+}
 namespace zr {
     namespace core {
         class LightRenderer;
         class TaaRenderer;
+        class RenderCache;
     }
     class MultiPassRenderer {
         public:
@@ -26,12 +31,10 @@ namespace zr {
             virtual ~MultiPassRenderer();
             #ifdef PLATFORM_ANDROID
             bool init(AAssetManager* asset_mgr, ANativeWindow* window,
-                    rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_8,
-                    VkFormat swapchain_fmt = VK_FORMAT_R8G8B8A8_SRGB);
+                    rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_8);
             #elif  PLATFORM_GLFW
             bool init(GLFWwindow* window,
-                    rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_8,
-                    VkFormat swapchain_fmt = VK_FORMAT_B8G8R8A8_SRGB);
+                    rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_8);
             #endif
             
             // Device* device();
@@ -41,12 +44,13 @@ namespace zr {
 
             void wait_idle();
 
+            rhi::RHI* get_rhi() const { return _rhi.get(); }
             inline std::weak_ptr<RenderContext> getRenderContext() const { return _context; };
 
         protected:
             virtual bool init_internel(rhi::SampleCount sample_count);
 
-            void prepare_taa();
+            void prepare_taa(sg::Scene& scene);
         protected:
             void add_main_pass();
             void add_taa_pass();
@@ -65,15 +69,16 @@ namespace zr {
         protected:    
             std::shared_ptr<core::FrameGraph> _fg;
             std::shared_ptr<RenderContext> _context;
-            uint32_t _active_frame;
-            sg::Scene** _scene;
+            std::unique_ptr<rhi::RHI> _rhi;
+            std::unique_ptr<core::RenderCache> _render_cache;
+            uint32_t _active_frame{0};
             rhi::SampleCount _sample_count;
             uint32_t _frame_id{0};
 
             // taa
             core::CameraInfo _camera_info;
 
-            VkViewport _viewport;
+            rhi::Viewport _viewport;
 
             std::map<std::string, std::vector<std::shared_ptr<core::RendererInterface>>> _render_map;
     };

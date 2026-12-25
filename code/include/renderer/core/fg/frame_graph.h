@@ -6,7 +6,11 @@
 #include <unordered_set>
 #include <core/fg/fg_render_resource.h>
 #include <core/fg/fg_render_pass.h>
+#include <core/texture_cache.h>
 namespace zr {
+    namespace sg {
+        class Scene;
+    }
     namespace core {
         class Device;
         class Swapchain;
@@ -16,13 +20,14 @@ namespace zr {
         class Framebuffer;
         class CommandBuffer;
         class CommandPool;
-        class 
-        FrameGraph {
+        class RenderCache;
+        class TexturePool;
+
+        class FrameGraph {
 
             public:
-            FrameGraph() : _need_bake(true){
-
-            };
+            FrameGraph() : _need_bake(true) {}
+            explicit FrameGraph(rhi::RHI& rhi);
             virtual ~FrameGraph();
             void reset();
             std::shared_ptr<FgRenderPass> add_pass(const std::string& pass_name, bool is_swapchain = false);
@@ -40,7 +45,7 @@ namespace zr {
             }
             bool contains_tex_res(const std::string& name) const;
 
-            void execute();
+            void execute(sg::Scene& scene, RenderCache& cache);
 
             inline bool need_bake() const {
                 return _need_bake;
@@ -65,6 +70,8 @@ namespace zr {
             void create_images(uint8_t swapchain_num);
 
             private:
+            rhi::RHI* _rhi{nullptr};
+            std::unique_ptr<TexturePool> _texture_pool;
             bool _need_bake;
             
             std::unordered_map<std::string, std::shared_ptr<FgRenderTextureResource>> _tex_res_map;

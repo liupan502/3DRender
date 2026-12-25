@@ -11,6 +11,8 @@ namespace sg{
 
 namespace core {
     
+    class UniformBuffer;
+
     struct VelocityUniformBufferObject {
         glm::mat4 current_world_view_proj_mat;
         glm::mat4 pre_world_view_proj_mat;
@@ -19,8 +21,8 @@ namespace core {
     class LightRenderer : public RendererInterface {
         public:
         LightRenderer();
-        virtual void prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass, const PassResources& res) override;
-        virtual void render_scene(sg::Scene* scene, const PassResources& res) override;
+        virtual void prepare_renderpass(const RenderFrameContext& ctx, FgRenderPass* renderpass, const PassResources& res) override;
+        virtual void render_scene(const RenderFrameContext& ctx, const PassResources& res) override;
         virtual CreatePipelineFunc get_pipeline_creator() override;
 
         protected:
@@ -28,11 +30,10 @@ namespace core {
                         std::shared_ptr<sg::Camera> camera);
 
         std::shared_ptr<Pipeline> get_pipeline(std::shared_ptr<sg::Node> node, const LightInfo& light_info,
-                        rhi::SampleCount sample_count, uint32_t color_attachment_count);                
+                        rhi::SampleCount sample_count, uint32_t color_attachment_count,
+                        int cull_mode_override = -1);
 
         private:
-        std::shared_ptr<UniformBuffer> _uniform_buf;
-
         std::shared_ptr<UniformBuffer> _velocity_uniform_buf;
         std::shared_ptr<UniformBuffer> _light_counts_buf;
 
@@ -43,8 +44,8 @@ namespace core {
 
         void try_init_uniform_buffers();
 
-        void try_update_light_data(std::shared_ptr<sg::Node> node, 
-                                    sg::Scene* scene, std::shared_ptr<core::DescriptorSet> desc_set);                            
+        void try_update_light_data(std::shared_ptr<sg::Node> node, const RenderFrameContext& ctx,
+                                    std::shared_ptr<core::DescriptorSet> desc_set);
     };
 };
 };

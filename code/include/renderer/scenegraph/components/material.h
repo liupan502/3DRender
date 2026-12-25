@@ -13,14 +13,12 @@
 #include <scenegraph/component.h>
 #include "texture.h"
 #include "glm/glm.hpp"
-#include "core/buffer.h"
 #include <json/json.h>
 
 namespace zr
 {
     namespace core
     {
-        class UniformBuffer;
         class MaterialPackage;
     }
 
@@ -149,8 +147,6 @@ namespace zr
             Material(Node *node);
             virtual std::type_index get_type() const override;
             void update_texture(TextureType type, std::shared_ptr<Texture> tex);
-            virtual void upload_data() override;
-            virtual void update() override;
             std::shared_ptr<Texture> get_tex(TextureType type);
             void set_light_enabled(bool enabled);
             bool get_light_enabled() const;
@@ -194,7 +190,7 @@ namespace zr
             /// custom .mat material, they are just authored by the engine.
             void apply_builtin_shader(bool lit);
             inline std::vector<MaterialTextureSlot>& get_custom_textures() { return _shader_desc.textures; };
-            inline std::shared_ptr<core::UniformBuffer> get_custom_param_buf() const { return _custom_param_buf; };
+            inline const std::vector<MaterialTextureSlot>& get_custom_textures() const { return _shader_desc.textures; };
 
             /// Serialized custom parameter block (same bytes uploaded to the GPU).
             std::vector<uint8_t> get_custom_param_data() const;
@@ -210,9 +206,10 @@ namespace zr
             void set_custom_layout(const std::vector<MaterialParam>& params,
                                    uint32_t param_block_size);
 
-            inline std::shared_ptr<zr::core::UniformBuffer> get_pbr_params_buf() { return _pbr_params_buf; };
             inline PbrParams get_pbr_params() const { return _pbr_params; };
             void set_pbr_params(PbrParams params);
+            inline const std::map<TextureType, std::shared_ptr<Texture>>& get_textures() const { return _texs; }
+            inline const FragmentUniformBufferObject& get_fragment_uniform_data() const { return _frag_uniform_buf_obj; }
             inline PbrParams &get_pbr_params() { return _pbr_params; };
 
             inline void set_is_jitter(bool is_jitter) { 
@@ -224,11 +221,6 @@ namespace zr
 
             void set_environment_enabled(bool enabled);
             bool get_environment_enabled();
-
-            inline std::shared_ptr<core::UniformBuffer> get_fragment_uniform_buf() const
-            {
-                return _material_frag_uniform_buf;
-            }
 
             inline void set_emissive_color(glm::vec4 emissive_color)
             {
@@ -260,12 +252,8 @@ namespace zr
             std::map<TextureType, std::shared_ptr<Texture>> _texs;
             MaterialAbility _ability;
             PbrParams _pbr_params;
-            std::shared_ptr<zr::core::UniformBuffer> _pbr_params_buf;
 
             MaterialShaderDesc _shader_desc;
-            std::shared_ptr<core::UniformBuffer> _custom_param_buf;
-
-            std::shared_ptr<core::UniformBuffer> _material_frag_uniform_buf;
 
             // [0][1][2] for color , [4] for strength
             // glm::vec4 _emissive_color;

@@ -15,10 +15,6 @@
 
 namespace zr{
     namespace core{
-        class Device;
-        class DescriptorSet;
-        class Pipeline;
-        class UniformBuffer;
         struct UniformBufferObject {
             glm::mat4 world_view_projection_mat;
             glm::mat4 inverse_transpose_world_view_mat;
@@ -81,12 +77,8 @@ namespace zr{
             inline void set_is_visible(bool is_visible) { _is_visible = is_visible;};
             bool is_transparent();
             void set_is_transparent(bool is_transparent);
-            std::shared_ptr<core::DescriptorSet> get_desc_set(std::shared_ptr<core::Pipeline> pipeline);
-            inline std::shared_ptr<core::UniformBuffer> get_ubo_buffer() {return _ubo_buf;};
 
             bool is_renderable();
-            virtual bool upload_data(std::shared_ptr<core::Device> device);
-            bool update_uniform(std::shared_ptr<core::Device> device) {return true;};
             void translate(float x, float y, float z);
             void rotate(float x, float y, float z, float radian);
             void invalid_transform();
@@ -175,9 +167,6 @@ namespace zr{
             bool _is_jitter = true;
             float _visibility = 1.0f;
             glm::mat4 _pre_world_mat;
-
-            std::map<core::Pipeline*, std::shared_ptr<core::DescriptorSet>> _desc_sets;
-            std::shared_ptr<core::UniformBuffer> _ubo_buf;
         };
     }
 }

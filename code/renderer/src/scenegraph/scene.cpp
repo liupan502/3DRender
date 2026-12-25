@@ -52,30 +52,11 @@ bool Scene::light_node_changed(std::vector<std::shared_ptr<Node>> pre_nodes,
     return false;
 }
 
-void Scene::upload_light(std::shared_ptr<core::Device> device) {
-    if (_has_uploaded) {
-        return;
-    }
+void Scene::refresh_light_nodes() {
     _light_manager->set_light_nodes(LIGHT_TYPE_DIRECTIONAL, get_light_nodes(LIGHT_TYPE_DIRECTIONAL));
     _light_manager->set_light_nodes(LIGHT_TYPE_SPOT, get_light_nodes(LIGHT_TYPE_SPOT));
     _light_manager->set_light_nodes(LIGHT_TYPE_POINT, get_light_nodes(LIGHT_TYPE_POINT));
     _light_manager->set_light_nodes(LIGHT_TYPE_ENVIRONMENT, get_light_nodes(LIGHT_TYPE_ENVIRONMENT));
-
-    _light_manager->upload();
-    _has_uploaded = true;
-}
-
-void Scene::upload(std::shared_ptr<core::Device> device) {
-    upload_light(device);
-    _root->upload_data(device);
-}
-
-void Scene::update_light() {
-    _light_manager->update_light_vertex_info(_active_camera);
-    /*if (!_need_update_light) {
-        return;
-    }*/
-    _light_manager->update(_active_camera->get_view());
     _need_update_light = false;
 }
 
@@ -92,12 +73,7 @@ std::vector<std::shared_ptr<Node>> Scene::get_renderable_nodes() {
 
 zr::core::LightInfo Scene::get_light_info() {
     if (_need_update_light) {
-        _light_manager->set_light_nodes(LIGHT_TYPE_DIRECTIONAL, get_light_nodes(LIGHT_TYPE_DIRECTIONAL));
-        _light_manager->set_light_nodes(LIGHT_TYPE_SPOT, get_light_nodes(LIGHT_TYPE_SPOT));
-        _light_manager->set_light_nodes(LIGHT_TYPE_POINT, get_light_nodes(LIGHT_TYPE_POINT));
-        _light_manager->set_light_nodes(LIGHT_TYPE_ENVIRONMENT, get_light_nodes(LIGHT_TYPE_ENVIRONMENT));
-        _light_manager->update(_active_camera->get_view());
-        _need_update_light = false;
+        refresh_light_nodes();
     }
 
     return _light_manager->get_light_info();

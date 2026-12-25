@@ -13,9 +13,7 @@
 
 namespace zr{
     namespace core{
-        class Device;
         class LightInfo;
-        class Buffer;
     }
     namespace sg {
 
@@ -26,8 +24,6 @@ namespace zr{
         public:
             Scene();
             void pre_frame();
-            void upload(std::shared_ptr<core::Device> device);
-            void update_light();
             std::shared_ptr<Node> add_node(const std::string& node_name);
             void add_node(std::shared_ptr<Node> node);
             void remove_node(std::shared_ptr<Node> node);
@@ -48,12 +44,11 @@ namespace zr{
 
         protected:
             void fetch_nodes();
-            void upload_light(std::shared_ptr<core::Device> device);
+            void refresh_light_nodes();
             std::vector<std::shared_ptr<Node>> get_light_nodes(LightType light_type);
             bool light_node_changed(std::vector<std::shared_ptr<Node>> pre_nodes,
                                     std::vector<std::shared_ptr<Node>> cur_nodes);
         private:
-            bool _has_uploaded{false};
             bool _need_update_light{true};
             bool _fetch_nodes{true};
             std::string _name;

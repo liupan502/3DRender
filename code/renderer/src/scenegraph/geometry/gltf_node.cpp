@@ -449,7 +449,7 @@ std::shared_ptr<Texture> GltfNode::get_fallback_texture() {
     if (!_fallback_texture) {
         auto texture = std::make_shared<SingleLayerTexture>(
             1, 1, 1, rhi::ColorFormat::R8G8B8A8_SRGB,
-            rhi::TextureType::Texture2D, 1, 1, nullptr, true);
+            rhi::TextureType::Texture2D, 1, 1, true);
         const unsigned char white_pixel[4] = {255, 255, 255, 255};
         texture->update_content(white_pixel, 4, 0, 0, 4);
         _fallback_texture = texture;

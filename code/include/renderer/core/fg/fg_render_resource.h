@@ -1,5 +1,4 @@
 #pragma once
-#include <vulkan/vulkan.h>
 #include <unordered_set>
 #include <unordered_set>
 #include <string>

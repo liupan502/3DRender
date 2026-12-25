@@ -4,10 +4,7 @@
 namespace zr {
 namespace core {
 
-TexturePool& TexturePool::instance() {
-    static TexturePool inst;
-    return inst;
-}
+TexturePool::TexturePool(rhi::RHI& rhi) : _rhi(rhi) {}
 
 rhi::TextureRef TexturePool::acquire(const rhi::TextureCreateInfo& ci) {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -30,7 +27,7 @@ rhi::TextureRef TexturePool::acquire(const rhi::TextureCreateInfo& ci) {
         }
     }
 
-    rhi::TextureRef tex = rhi::rhi_instance->create_texture(ci);
+    rhi::TextureRef tex = _rhi.create_texture(ci);
     _pool.push_back({tex, ci, false});
     return tex;
 }

@@ -82,6 +82,37 @@ VkAttachmentStoreOp store_op_to_vk(AttachmentStoreOp op) {
 
 VulkanRHI::~VulkanRHI()
 {
+    destroy();
+}
+
+SwapchainInfo VulkanRHI::get_swapchain_info() const {
+    SwapchainInfo info{};
+    if (!_context || !_context->get_swapchain()) {
+        return info;
+    }
+    auto swapchain = _context->get_swapchain();
+    auto extent = swapchain->get_display_size();
+    info.width = extent.width;
+    info.height = extent.height;
+    switch (swapchain->get_suitable_format()) {
+        case VK_FORMAT_B8G8R8A8_SRGB:
+            info.format = ColorFormat::B8G8R8A8_SRGB;
+            break;
+        case VK_FORMAT_R8G8B8A8_UNORM:
+            info.format = ColorFormat::R8G8B8A8_UNORM;
+            break;
+        default:
+            info.format = ColorFormat::R8G8B8A8_SRGB;
+            break;
+    }
+    return info;
+}
+
+void VulkanRHI::wait_idle() {
+    if (!_context || !_context->get_device()) {
+        return;
+    }
+    vkDeviceWaitIdle(_context->get_device()->get_device());
 }
 
 bool VulkanRHI::begin_frame() {
@@ -124,7 +155,30 @@ void VulkanRHI::init(const void* window)
 
 void VulkanRHI::destroy()
 {
-    // TODO: Vulkan cleanup
+    if (_destroyed) {
+        return;
+    }
+    if (_context && _context->get_device()) {
+        vkDeviceWaitIdle(_context->get_device()->get_device());
+        const VkDevice device = _context->get_device()->get_device();
+        for (auto& entry : _framebuffer_cache) {
+            if (entry.second != VK_NULL_HANDLE) {
+                vkDestroyFramebuffer(device, entry.second, nullptr);
+            }
+        }
+        for (auto& entry : _render_pass_cache) {
+            if (entry.second != VK_NULL_HANDLE) {
+                vkDestroyRenderPass(device, entry.second, nullptr);
+            }
+        }
+    }
+    _framebuffer_cache.clear();
+    _render_pass_cache.clear();
+    _swapchain_textures.clear();
+    _cmd_buf.reset();
+    _current_render_pass = VK_NULL_HANDLE;
+    _context.reset();
+    _destroyed = true;
 }
 
 BufferRef VulkanRHI::create_buffer(const BufferCreateInfo& info)
@@ -457,16 +511,7 @@ void VulkanRHI::draw(GraphicsPipelineRef pipeline, const RenderPrimitive& primit
     uint32_t const indexOffset, uint32_t const indexCount, uint32_t const instanceCount) {
 
     auto vk_pipeline = std::static_pointer_cast<vulkan::VulkanGraphicsPipeline>(pipeline);
-    auto key = std::make_pair(vk_pipeline.get(), _current_render_pass);
-
-    VkPipeline vk_pipeline_handle = VK_NULL_HANDLE;
-    auto it = _pipeline_cache.find(key);
-    if (it != _pipeline_cache.end()) {
-        vk_pipeline_handle = it->second;
-    } else {
-        vk_pipeline_handle = vk_pipeline->get_or_create(_current_render_pass, _current_subpass);
-        _pipeline_cache[key] = vk_pipeline_handle;
-    }
+    VkPipeline vk_pipeline_handle = vk_pipeline->get_or_create(_current_render_pass, _current_subpass);
 
     vkCmdBindPipeline(_cmd_buf->get(), VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_handle);
 

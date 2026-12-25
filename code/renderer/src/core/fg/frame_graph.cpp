@@ -9,6 +9,8 @@
 #include <core/command_pool.h>
 #include <core/pipeline_manager.h>
 #include <core/renderers/renderer_interface.h>
+#include <core/render_cache.h>
+#include <scenegraph/scene.h>
 #include <string.h>
 #include <algorithm>
 
@@ -17,6 +19,10 @@
 
 
 using namespace zr::core;
+
+FrameGraph::FrameGraph(rhi::RHI& rhi)
+    : _rhi(&rhi), _texture_pool(std::make_unique<TexturePool>(rhi)), _need_bake(true) {
+}
 
 bool FrameGraph::contains_tex_res(const std::string &name) const {
     return !(_tex_res_map.find(name) == _tex_res_map.end());
@@ -40,7 +46,7 @@ std::shared_ptr<FgRenderPass> FrameGraph::add_pass(const std::string &pass_name,
 }
 
 void FrameGraph::bake() {
-    if (!need_bake()) {
+    if (!need_bake() || !_rhi || !_texture_pool) {
         return;
     }
 
@@ -48,8 +54,7 @@ void FrameGraph::bake() {
         return;
     }
 
-    create_images(/*swapchain->get_display_image_views().size()*/ 1);
-    create_images(/*swapchain->get_display_image_views().size()*/ 1);
+    create_images(1);
 
     _need_bake = false;
 }
@@ -63,7 +68,16 @@ bool FrameGraph::bake_cpu() {
     return true;
 }
 
-void FrameGraph::execute() {
+void FrameGraph::execute(sg::Scene& scene, RenderCache& cache) {
+    if (!_rhi) {
+        return;
+    }
+    RenderFrameContext ctx;
+    ctx.rhi = _rhi;
+    ctx.cache = &cache;
+    ctx.scene = &scene;
+    ctx.camera = scene.get_active_camera().get();
+
     for (uint16_t i = 0; i < _ordered_passes.size(); i++) {
         auto& pass = _render_pass_map[_ordered_passes[i]];
 
@@ -100,7 +114,7 @@ void FrameGraph::execute() {
                 ci.format = attach_info.fmt;
                 ci.flags = attach_info.img_usage | rhi::TextureCreateFlagBit::ShaderResource;
 
-                auto img = TexturePool::instance().acquire(ci);
+                auto img = _texture_pool->acquire(ci);
                 _tex_handle_map[img_name] = img;
             }
 
@@ -114,10 +128,15 @@ void FrameGraph::execute() {
         }
 
         if (!ci.color_attachments.empty() || ci.depth_attachment.first.fmt != rhi::ColorFormat::None) {
-            res.render_target = rhi::rhi_instance->create_render_target(ci);
+            res.render_target = _rhi->create_render_target(ci);
         }
 
-        pass->prepare(res);
+        auto& setup_data = pass->get_setup_data();
+        if (setup_data.renderer_interface) {
+            setup_data.renderer_interface->set_rhi(_rhi);
+            setup_data.renderer_interface->set_render_cache(&cache);
+        }
+        pass->prepare(res, ctx);
 
         // Begin render pass
         if (res.render_target) {
@@ -152,13 +171,13 @@ void FrameGraph::execute() {
                 break;
             }
 
-            rhi::rhi_instance->begin_render_pass(res.render_target, params);
+            _rhi->begin_render_pass(res.render_target, params);
         }
 
-        pass->execute(res);
+        pass->execute(res, ctx);
 
         if (res.render_target) {
-            rhi::rhi_instance->end_render_pass();
+            _rhi->end_render_pass();
         }
 
         for (auto& pair : _tex_res_map) {
@@ -167,7 +186,7 @@ void FrameGraph::execute() {
                 auto& img_name = tex_res->get_attachment_info().img_name;
                 auto it = _tex_handle_map.find(img_name);
                 if (it != _tex_handle_map.end()) {
-                    TexturePool::instance().release(it->second);
+                    _texture_pool->release(it->second);
                     _tex_handle_map.erase(it);
                 }
             }
@@ -311,6 +330,9 @@ void FrameGraph::compute_texture_lifetimes() {
 }
 
 void FrameGraph::create_images(uint8_t swapchain_num) {
+    if (!_texture_pool) {
+        return;
+    }
     std::unordered_map<std::string, rhi::AttachmentInfo> img_infos;
     for (auto pass : _render_pass_map) {
         if (_swapchain_pass_name == pass.first) {
@@ -376,7 +398,7 @@ void FrameGraph::create_images(uint8_t swapchain_num) {
             ci.format = atta_info.fmt;
             ci.flags = atta_info.img_usage;
 
-            auto img = TexturePool::instance().acquire(ci);
+            auto img = _texture_pool->acquire(ci);
             imgs.emplace_back(img);
         }
         
@@ -442,6 +464,9 @@ void FrameGraph::reset() {
     }
     if (_image_view_map.size() > 0) {
         _image_view_map.clear();
+    }
+    if (_texture_pool) {
+        _texture_pool->clear();
     }
 }
 

@@ -88,6 +88,8 @@ add_library(z_renderer
         src/core/fg/fg_render_pass.cpp
         src/core/fg/fg_render_resource.cpp
 
+        src/core/render_cache.cpp
+
         #utils
         src/utils/obj_loader.cpp
         src/utils/file_helper.cpp

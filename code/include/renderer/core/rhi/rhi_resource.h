@@ -225,6 +225,11 @@ namespace rhi {
         uint32_t height = 0;
     };
 
+    struct Extent2D {
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+
     class DescriptorSet;
     class DescriptorSetLayout;
 

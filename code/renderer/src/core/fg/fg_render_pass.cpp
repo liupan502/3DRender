@@ -1,8 +1,8 @@
 #include <core/fg/fg_render_pass.h>
 #include <core/fg/frame_graph.h>
 #include <core/pipeline_manager.h>
-#include <scenegraph/scene.h>
 #include <core/renderers/renderer_interface.h>
+#include <core/render_cache.h>
 #include <core/swapchain.h>
 #include <core/command_buffer.h>
 #include <core/render_pass.h>
@@ -96,13 +96,12 @@ std::unordered_set<std::string> FgRenderPass::get_outputs() const {
     return outputs;
 }
 
-void FgRenderPass::prepare(const PassResources& res) {
-    (void)res;
-    _setup_data.renderer_interface->prepare_renderpass(*_setup_data.pp_scene, this, res);
+void FgRenderPass::prepare(const PassResources& res, const RenderFrameContext& ctx) {
+    _setup_data.renderer_interface->prepare_renderpass(ctx, this, res);
 }
 
-void FgRenderPass::execute(const PassResources& res) {
-    _setup_data.renderer_interface->render_scene(*_setup_data.pp_scene, res);
+void FgRenderPass::execute(const PassResources& res, const RenderFrameContext& ctx) {
+    _setup_data.renderer_interface->render_scene(ctx, res);
 }
 
 void FgRenderPass::set_pipeline_mgr(std::shared_ptr<PipelineManager> mgr) {
@@ -117,13 +116,13 @@ rhi::SampleCount FgRenderPass::get_sample_count() {
     return rhi::SampleCount::SC_COUNT_1;
 }
 
-VkExtent2D FgRenderPass::get_display_size() {
+rhi::Extent2D FgRenderPass::get_display_size() {
     if (_color_outputs.size() > 0) {
         auto& attach_info =  _fg->get_tex_res(*_color_outputs.begin())->get_attachment_info();
-        return VkExtent2D {attach_info.width, attach_info.height};
+        return rhi::Extent2D {attach_info.width, attach_info.height};
     }
     auto& attach_info =  _fg->get_tex_res(*_depth_stencil_outputs.begin())->get_attachment_info();
-    return VkExtent2D {attach_info.width, attach_info.height};
+    return rhi::Extent2D {attach_info.width, attach_info.height};
 }
 
 std::vector<rhi::TextureRef> FgRenderPass::get_color_output_textures() {

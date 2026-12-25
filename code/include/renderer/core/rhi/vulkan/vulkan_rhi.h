@@ -49,6 +49,9 @@ namespace rhi {
         bool begin_frame() override;
         void end_frame() override;
 
+        SwapchainInfo get_swapchain_info() const override;
+        void wait_idle() override;
+
         BufferRef create_buffer(const BufferCreateInfo& info) override;
 
         void update_buffer(BufferRef buf, void* data, uint32_t len, uint32_t offset) override;
@@ -90,6 +93,7 @@ namespace rhi {
 
     private:
         uint32_t _current_image_index{0};
+        bool _destroyed{false};
         VkRenderPass get_or_create_render_pass(const RenderTargetCreateInfo& rt_ci);
         VkFramebuffer get_or_create_framebuffer(VkRenderPass render_pass, const RenderTargetCreateInfo& rt_ci);
 
@@ -99,7 +103,6 @@ namespace rhi {
         VkRenderPass _current_render_pass{VK_NULL_HANDLE};
         uint32_t _current_subpass{0};
         Viewport _current_viewport{};
-        std::map<std::pair<vulkan::VulkanGraphicsPipeline*, VkRenderPass>, VkPipeline> _pipeline_cache;
         std::map<RenderPassKey, VkRenderPass> _render_pass_cache;
         std::map<std::pair<VkRenderPass, std::vector<VkImageView>>, VkFramebuffer> _framebuffer_cache;
         std::vector<TextureRef> _swapchain_textures;

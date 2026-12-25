@@ -70,18 +70,18 @@ void DescriptorLayout::add_fragment_image_sampler_binding(uint32_t binding, uint
     return ret;
 }*/
 
-DescriptorLayout::DescriptorLayout(PipelineFeature feature)
+DescriptorLayout::DescriptorLayout(rhi::RHI& rhi, PipelineFeature feature) : _rhi(&rhi)
 {
 
 }
 
-DescriptorLayout::DescriptorLayout(){
+DescriptorLayout::DescriptorLayout(rhi::RHI& rhi) : _rhi(&rhi) {
     // create_layout();
 }
 
-DescriptorLayout::DescriptorLayout(const std::vector<rhi::DescriptorBindingInfo>& binding_infos) {
+DescriptorLayout::DescriptorLayout(rhi::RHI& rhi, const std::vector<rhi::DescriptorBindingInfo>& binding_infos) : _rhi(&rhi) {
     _binding_infos = binding_infos;
-    _rhi_layout = rhi::rhi_instance->create_descriptor_set_layout({ _binding_infos });
+    _rhi_layout = _rhi->create_descriptor_set_layout({ _binding_infos });
 }
 
 void DescriptorLayout::init_bindings(PipelineFeature feature) {
@@ -107,14 +107,14 @@ void DescriptorLayout::create_layout(PipelineFeature feature) {
     
     rhi::DescriptorSetLayoutCreateInfo ci;
     ci.binding_infos = _binding_infos;
-    _rhi_layout = rhi::rhi_instance->create_descriptor_set_layout(ci);
+    _rhi_layout = _rhi->create_descriptor_set_layout(ci);
 }
 
-BaseDescriptorLayout::BaseDescriptorLayout(){
+BaseDescriptorLayout::BaseDescriptorLayout(rhi::RHI& rhi) : DescriptorLayout(rhi) {
     create_layout(PipelineFeature(LightInfo{}, nullptr, std::vector<std::vector<sg::VertexAttribute>>()));
 }
 
-BaseDescriptorLayout::BaseDescriptorLayout(PipelineFeature feature) : DescriptorLayout(feature){
+BaseDescriptorLayout::BaseDescriptorLayout(rhi::RHI& rhi, PipelineFeature feature) : DescriptorLayout(rhi, feature){
     create_layout(feature);
 }
 
@@ -254,7 +254,7 @@ void DescriptorSet::update_desc_set_buffer(std::vector<std::shared_ptr<UniformBu
 
     uint32_t write_count = std::min(desc_count, static_cast<uint32_t>(buffers.size()));
     for (uint32_t i = 0; i < write_count; i++) {
-        rhi::rhi_instance->update_desc_buffer(_rhi_desc_set, buffers[i]->get(), buffers[i]->get_binding_idx(),
+        _rhi->update_desc_buffer(_rhi_desc_set, buffers[i]->get(), buffers[i]->get_binding_idx(),
             dst_arr_ele + i, 0, buffers[i]->get_data_size());
     }
 }
@@ -290,13 +290,6 @@ void DescriptorSet::update_desc_set_buffer(std::vector<std::shared_ptr<UniformBu
     }
 }*/
 
-void DescriptorSet::update_desc_set_texture(std::shared_ptr<sg::Texture> texture,
-                                             uint32_t binding_idx) {
-    auto sampler = texture->get_rhi_sampler();
-    auto image_view = texture->get_rhi_texture();
-    update_desc_set_texture(sampler, image_view, binding_idx);
-}
-
 void DescriptorSet::update_desc_set_texture(rhi::SampleStateRef sampler, rhi::TextureRef image_view, 
                                 uint32_t binding_idx) {
     /*for (uint32_t i = 0; i < 1; i++) {
@@ -322,7 +315,7 @@ void DescriptorSet::update_desc_set_texture(rhi::SampleStateRef sampler, rhi::Te
         _write_desc_sets.emplace_back(desc_write_set);
     }*/
 
-    rhi::rhi_instance->update_desc_texture(_rhi_desc_set, sampler, image_view, binding_idx);
+    _rhi->update_desc_texture(_rhi_desc_set, sampler, image_view, binding_idx);
 }
 
 /*void DescriptorSet::update_desc_set_input_attachment(std::shared_ptr<ImageView> img_view, uint32_t binding_idx) {

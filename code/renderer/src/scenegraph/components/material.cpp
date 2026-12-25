@@ -292,71 +292,6 @@ bool Material::load_shader_entry(
     return true;
 }
 
-void Material::upload_data()
-{
-
-    for (auto tex : _texs)
-    {
-        tex.second->upload_data();
-    }
-
-    if (_pbr_params_buf == nullptr)
-    {
-        _pbr_params_buf = std::make_shared<zr::core::UniformBuffer>(14, sizeof(PbrParams));
-        _pbr_params_buf->update((uint8_t *)(&_pbr_params), sizeof(_pbr_params));
-    }
-
-    if (_material_frag_uniform_buf == nullptr)
-    {
-        _material_frag_uniform_buf = std::make_shared<core::UniformBuffer>(18,
-                                                                           sizeof(FragmentUniformBufferObject));
-        _material_frag_uniform_buf->update((uint8_t *)(&_frag_uniform_buf_obj), sizeof(_frag_uniform_buf_obj));
-    }
-
-    if (_shader_desc.is_custom && _shader_desc.param_block_size > 0 && !_custom_param_buf)
-    {
-        _custom_param_buf = std::make_shared<core::UniformBuffer>(20, _shader_desc.param_block_size);
-        auto data = build_custom_param_data();
-        _custom_param_buf->update(data.data(), data.size());
-    }
-
-    for (auto& texture_slot : _shader_desc.textures)
-    {
-        if (texture_slot.texture)
-        {
-            texture_slot.texture->upload_data();
-        }
-    }
-
-    if (_has_uploaded)
-    {
-        return;
-    }
-
-    _has_uploaded = true;
-}
-
-void Material::update()
-{
-
-    if (_pbr_params_buf)
-    {
-        _pbr_params_buf->update((uint8_t *)(&_pbr_params), sizeof(_pbr_params));
-    }
-
-    if (_material_frag_uniform_buf)
-    {
-        _material_frag_uniform_buf->update((uint8_t *)(&_frag_uniform_buf_obj),
-                                           sizeof(_frag_uniform_buf_obj));
-    }
-
-    if (_custom_param_buf)
-    {
-        auto data = build_custom_param_data();
-        _custom_param_buf->update(data.data(), data.size());
-    }
-}
-
 std::shared_ptr<Texture> Material::get_tex(TextureType type)
 {
     if (_texs.find(type) != _texs.end())
@@ -374,7 +309,6 @@ Material::Material(Node *node) : Component(node)
     _ability.enable_blend = 1;
     _ability.enable_depth = 1;
     _pbr_params = PbrParams();
-    _pbr_params_buf = nullptr;
 
     memset(&_frag_uniform_buf_obj, 0, sizeof(_frag_uniform_buf_obj));
     _frag_uniform_buf_obj.jitter_info.x = 1.0f;

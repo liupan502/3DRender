@@ -8,11 +8,8 @@
 #include <scenegraph/node.h>
 #include <scenegraph/component.h>
 
-#include <rhi/rhi.h>
+#include <rhi/rhi_resource.h>
 
-namespace rhi{
-    class Buffer;
-}
 namespace zr {
 
     namespace sg {
@@ -32,48 +29,39 @@ namespace zr {
         };
 
         class Mesh : public Component{
-
         public:
             virtual std::type_index get_type() const override;
             virtual ~Mesh() = default;
 
-            virtual void upload_data() = 0;
+            inline uint32_t get_indice_count() const { return _indice_count; }
+            inline void set_indice_count(uint32_t indice_count) { _indice_count = indice_count; }
+            inline rhi::IndexFormat get_index_format() const { return _index_format; }
+            inline void set_index_format(rhi::IndexFormat format) { _index_format = format; }
 
-            inline std::vector<std::shared_ptr<rhi::Buffer>> get_vtx_buffers() { return _vtx_buffers;} ;
-            inline std::shared_ptr<rhi::Buffer> get_index_buffer() { return _index_buffer;};
-            inline uint32_t  get_indice_count(){ return _indice_count;};
-            inline void set_indice_count(uint32_t indice_count) { _indice_count = indice_count;};
-            inline rhi::IndexFormat get_index_format() const { return _index_format; };
-            inline void set_index_format(rhi::IndexFormat format) { _index_format = format; };
+            Mesh(Node* node) : Component(node) {}
+            inline void set_vtx_attrs(const std::vector<std::vector<VertexAttribute>>& vtx_attrs) { _vtx_attrs = vtx_attrs; }
+            inline const std::vector<std::vector<VertexAttribute>>& get_vtx_attrs() const { return _vtx_attrs; }
 
-            Mesh(Node* node) : Component(node) {};
-            inline void set_vtx_attrs(std::vector<std::vector<VertexAttribute>> vtx_attrs) { _vtx_attrs = vtx_attrs;};
-            std::vector<std::vector<VertexAttribute>>  get_vtx_attrs() { return _vtx_attrs;};
-        
-            rhi::RenderPrimitive render_primitive() const;
         protected:
-            std::vector<std::shared_ptr<rhi::Buffer>> _vtx_buffers;
-            std::shared_ptr<rhi::Buffer> _index_buffer;
             uint32_t _indice_count{0};
             rhi::IndexFormat _index_format{rhi::IndexFormat::UINT16};
-
-            std::vector<std::weak_ptr<Node>> _nodes;
-
             std::vector<std::vector<VertexAttribute>> _vtx_attrs;
         };
 
         class StaticMesh : public Mesh {
         public:
             struct MeshBuffer{
-                const char* ptr;
-                uint32_t  len;
+                const char* ptr{nullptr};
+                uint32_t len{0};
             };
 
         public:
-            StaticMesh(Node* node) : Mesh(node) {};
-            virtual void upload_data() override;
-            inline void add_vtx_mesh_buffer(MeshBuffer vtx_mesh_buffer) { _vtx_mesh_buffers.emplace_back(vtx_mesh_buffer);};
-            inline void set_indice_mesh_buffer(MeshBuffer indice_mesh_buffer) { _indice_mesh_buffer = indice_mesh_buffer;};
+            StaticMesh(Node* node) : Mesh(node) {}
+            inline void add_vtx_mesh_buffer(MeshBuffer vtx_mesh_buffer) { _vtx_mesh_buffers.emplace_back(vtx_mesh_buffer); }
+            inline void set_indice_mesh_buffer(MeshBuffer indice_mesh_buffer) { _indice_mesh_buffer = indice_mesh_buffer; }
+            inline const std::vector<MeshBuffer>& get_vtx_mesh_buffers() const { return _vtx_mesh_buffers; }
+            inline const MeshBuffer& get_indice_mesh_buffer() const { return _indice_mesh_buffer; }
+
         private:
             std::vector<MeshBuffer> _vtx_mesh_buffers;
             MeshBuffer _indice_mesh_buffer;
@@ -83,12 +71,12 @@ namespace zr {
         public:
             class Vertex{
             public:
-                Vertex() {};
+                Vertex() = default;
                 Vertex(const float* data, uint32_t data_len);
                 Vertex(Vertex&& vtx);
                 void set_data(const float* data, uint32_t vertex_attrs);
-                int get_size() const { return _size;};
-                const char* get_data() {return (const char*) buf;};
+                int get_size() const { return _size; }
+                const char* get_data() const { return reinterpret_cast<const char*>(buf); }
                 ~Vertex() {
                     if (buf) {
                         delete [] buf;
@@ -104,26 +92,24 @@ namespace zr {
             };
 
         public:
-            DynamicMesh(Node* node) : Mesh(node), _tri_size(2), 
-                    _is_dirty(true), _buf(nullptr) {};
-            inline std::vector<Vertex>& get_vertices() { return _vertices;};
-            inline std::vector<Triangle>& get_triangles() { return _triangles;};
-            virtual void upload_data() override;
-            virtual ~DynamicMesh();
+            DynamicMesh(Node* node) : Mesh(node), _tri_size(2),
+                    _is_dirty(true) {}
+            inline const std::vector<Vertex>& get_vertices() const { return _vertices; }
+            inline const std::vector<Triangle>& get_triangles() const { return _triangles; }
+            inline std::vector<Vertex>& get_vertices() { return _vertices; }
+            inline std::vector<Triangle>& get_triangles() { return _triangles; }
             void reset();
             void set_tri_size(uint16_t tri_size);
-            inline uint32_t get_tri_size() const { return _tri_size; };
+            inline uint32_t get_tri_size() const { return _tri_size; }
+            inline bool is_dirty() const { return _is_dirty; }
+            inline void mark_uploaded() { _is_dirty = false; _has_uploaded = true; }
+
         protected:
-            bool need_upload();  
-            void recreate_bufs();
-            void update_data();  
+            uint16_t _tri_size;
+            bool _is_dirty;
         private:
             std::vector<Vertex> _vertices;
             std::vector<Triangle> _triangles;
-            uint32_t _tri_size;
-            bool _is_dirty;
-            uint8_t* _buf;
         };
     }
 }
-

@@ -14,6 +14,12 @@ namespace rhi
     using DescriptorSetRef = std::shared_ptr<DescriptorSet>;
     using DescriptorSetLayoutRef = std::shared_ptr<DescriptorSetLayout>;
 
+    struct SwapchainInfo {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        ColorFormat format = ColorFormat::R8G8B8A8_SRGB;
+    };
+
     class RHI {
     public:
         RHI() = default;
@@ -24,6 +30,9 @@ namespace rhi
 
         virtual bool begin_frame() = 0;
         virtual void end_frame() = 0;
+
+        virtual SwapchainInfo get_swapchain_info() const = 0;
+        virtual void wait_idle() = 0;
 
 
         virtual BufferRef create_buffer(const BufferCreateInfo& info) = 0;
@@ -64,7 +73,5 @@ namespace rhi
         virtual void present() = 0;
     };
 
-    extern RHI* rhi_instance;
-
-    void init(const void* window_handle);
+    std::unique_ptr<RHI> create_rhi();
 }

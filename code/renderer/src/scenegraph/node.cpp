@@ -8,10 +8,6 @@
 #include <scenegraph/components/mesh.h>
 #include <scenegraph/component.h>
 #include <scenegraph/components/skin.h>
-#include <core/device.h>
-#include <core/descriptor.h>
-#include <core/buffer.h>
-#include <core/pipeline.h>
 #include <algorithm>
 
 using namespace zr::sg;
@@ -24,8 +20,6 @@ uint32_t Node::create_node_id() {
 
 Node::~Node() {
     _children.clear();
-    _desc_sets.clear();
-    _ubo_buf = nullptr;
 }
 
 Node::Node(const std::string &name) : _name (name), _is_joint(false){
@@ -53,9 +47,6 @@ void Node::copy_node_properties(Node *dst_node, const Node *src_node) {
     dst_node->_is_visible = src_node->_is_visible;
     dst_node->_is_joint = src_node->_is_joint;
     // dst_node->_is_transparent = src_node->_is_transparent;
-
-    dst_node->_desc_sets = src_node->_desc_sets;
-    dst_node->_ubo_buf = nullptr;
 
     for (auto pair : src_node->_components) {
         if (!pair.second) {
@@ -162,31 +153,6 @@ void Node::add_child(std::shared_ptr<Node> child) {
 }
 
 
-bool Node::upload_data(std::shared_ptr<core::Device> device) {
-    // if (_components.find(std::type_index(typeid(Mesh))) != _components.end()) {
-    //     get_component<Mesh>()->upload_data(device);
-    // }
-
-
-
-    /*if (is_renderable() && !_ubo_buf) {
-        _ubo_buf = std::make_shared<core::UniformBuffer>(0,
-                                                  sizeof(core::UniformBufferObject));
-    }*/
-    if(!is_visible()){
-        return false;
-    }
-    for (auto pair : _components) {
-        if (pair.second) {
-            pair.second->upload_data();
-        }
-    }
-    for (auto child_node : _children) {
-        child_node->upload_data(device);
-    }
-    return true;
-}
-
 void Node::pre_frame() {
     for (auto child : _children) {
         child->pre_frame();
@@ -223,20 +189,7 @@ bool Node::is_visible() const {
     }
     return is_visible;
 }
-std::shared_ptr<zr::core::DescriptorSet> Node::get_desc_set(std::shared_ptr<zr::core::Pipeline> pipeline) {
-    if (!is_renderable()) {
-        return nullptr;
-    }
-
-    if (_desc_sets.find(pipeline.get()) == _desc_sets.end()) {
-        auto desc_set = pipeline->get_available_desc_set();
-        _desc_sets.insert({pipeline.get(), desc_set});
-    }
-
-    return _desc_sets[pipeline.get()];
-}
-
-bool Node::contains_light()  {
+bool Node::contains_light() {
     if (get_component<DirectionalLight>() != nullptr) {
         return true;
     }

@@ -3,21 +3,17 @@
 //
 
 #pragma once
+#include <cstdint>
 #include <memory>
 #include <scenegraph/component.h>
 #include <vector>
 
 #include <rhi/rhi_resource.h>
-#include <rhi/rhi.h>
-#include <vulkan/vulkan.h>
 
 namespace zr{
     namespace core{
-        class Image;
-        class ImageView;
-        class Sampler;
-        class Device;
-    };
+        class RenderCache;
+    }
     namespace sg{
 
         enum TextureType {
@@ -39,46 +35,32 @@ namespace zr{
         };
 
         class Texture {
+        friend class core::RenderCache;
         protected:
 
             struct ImageDataInfo {
-                int width;
-                int height;
-                int depth;
-                int com;
-                rhi::ColorFormat fmt;
-                unsigned char* ptr;
-                uint32_t data_len;
-                uint32_t layer_idx;
-                uint32_t mipmap_level;
-                bool reused;
-                bool has_upload;
+                int width{0};
+                int height{0};
+                int depth{0};
+                int com{0};
+                rhi::ColorFormat fmt{rhi::ColorFormat::R8G8B8A8_UNORM};
+                unsigned char* ptr{nullptr};
+                uint32_t data_len{0};
+                uint32_t layer_idx{0};
+                uint32_t mipmap_level{0};
+                bool reused{false};
+                bool stbi_allocated{false};
             };
 
             struct TextureContent{
-                // std::shared_ptr<core::ImageView> image_view;
-                // std::shared_ptr<core::Image> image;
-                // std::shared_ptr<core::Sampler> sampler;
-
-                rhi::TextureRef rhi_texture;
-                rhi::SampleStateRef rhi_sampler;
-
                 std::vector<ImageDataInfo> img_data_infos;
-                uint32_t mipmap_level_count;
-                uint32_t layer_count;
-                bool has_upload;
-                // TextureSamplerType st;
-                // VkFormat fmt;
-                rhi::ColorFormat fmt;
-                rhi::TextureType st;
+                uint32_t mipmap_level_count{1};
+                uint32_t layer_count{1};
+                rhi::ColorFormat fmt{rhi::ColorFormat::R8G8B8A8_UNORM};
+                rhi::TextureType st{rhi::TextureType::Texture2D};
             };
         public:
-            
-            virtual void upload_data();
-
-            
-            virtual rhi::TextureRef get_rhi_texture();
-            virtual rhi::SampleStateRef get_rhi_sampler(); 
+            Texture();
             inline bool is_valid() const { return _valid; }
             virtual ~Texture();
 
@@ -91,18 +73,11 @@ namespace zr{
                 rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
             void add_content(const std::vector<std::string>& mipmap_img_paths, rhi::TextureType st, rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
             void add_hdr_content(const std::string& path, rhi::ColorFormat pixexl_fmt, rhi::ColorFormat tex_fmt, uint8_t mipmap_level_count = 1);
-            void upload_data_internal();
-            
-            void update_2d_data(const TextureContent& tc, 
-                                rhi::TextureRef rhi_texture, uint8_t img_data_idx,
-                                bool auto_blit);
-            void update_cube_data(const TextureContent& tc, 
-                                  rhi::TextureRef rhi_texture, uint8_t img_data_idx,
-                                  bool auto_blit);
-            void get_cube_face_offset(uint16_t size, uint8_t face, uint16_t& row, uint16_t& col) const;
         protected:
             std::vector<TextureContent> _tex_contents;
+            uint64_t _object_id{0};
             uint32_t _active_idx{0};
+            uint32_t _content_version{0};
             bool _valid{true};
         };
 
@@ -127,8 +102,7 @@ namespace zr{
                 rhi::ColorFormat fmt = rhi::ColorFormat::R8G8B8A8_SRGB);
 
             SingleLayerTexture(int width, int height, int depth, rhi::ColorFormat fmt, rhi::TextureType st,
-                    uint32_t layer_count, uint32_t mipmap_level_count, 
-                    rhi::SampleStateRef sp, bool reused);
+                    uint32_t layer_count, uint32_t mipmap_level_count, bool reused);
 
             void update_content(const unsigned char* data, uint32_t data_len, 
                             uint32_t layer, uint32_t mipmap_level, uint8_t com);        

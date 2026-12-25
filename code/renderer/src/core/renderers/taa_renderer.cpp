@@ -1,7 +1,10 @@
 #include <core/renderers/taa_renderer.h>
 #include <core/fg/fg_render_pass.h>
+#include <core/buffer.h>
+#include <core/descriptor.h>
 #include <core/image_view.h>
 #include <core/sampler.h>
+#include <core/render_cache.h>
 #include <scenegraph/scene_graph.h>
 
 using namespace zr::core;
@@ -50,7 +53,7 @@ glm::vec2 TaaRenderer::halton(uint8_t idx) {
 }
 
 CreatePipelineFunc TaaRenderer::get_pipeline_creator() {
-    CreatePipelineFunc cp = [](PipelineFeature feature,
+    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature,
                      std::shared_ptr<FgRenderPass> renderpass ,
                      uint16_t subpass_idx) ->std::shared_ptr<Pipeline> {
         
@@ -95,7 +98,7 @@ CreatePipelineFunc TaaRenderer::get_pipeline_creator() {
         binding_info_velocity_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
         binding_infos.emplace_back(binding_info_velocity_sample);  
 
-        return std::make_shared<QuadPipeline>(renderpass, subpass_idx, feature, shader_path_map, binding_infos);
+        return std::make_shared<QuadPipeline>(rhi, renderpass, subpass_idx, feature, shader_path_map, binding_infos);
     };
 
 
@@ -112,11 +115,11 @@ void TaaRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& r
     }
 
     if (!_taa_info_uniform_buf) {
-        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(3, sizeof(TaaInfo));
+        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(*_rhi, 3, sizeof(TaaInfo));
     }
 
-    if (!_sampler) {
-        _sampler = rhi::rhi_instance->create_sample_state({});
+    if (!_sampler && _rhi) {
+        _sampler = _rhi->create_sample_state({});
     }
     auto sampler = _sampler;
     if (res.input_textures.size() > 0) {
@@ -148,13 +151,13 @@ void TaaRenderer::prepare_desc(FgRenderPass* render_pass, const PassResources& r
     reset_viewport(render_pass);
 }
 
-void TaaRenderer::render_scene(sg::Scene* scene,
+void TaaRenderer::render_scene(const RenderFrameContext& ctx,
             const PassResources& res) {
-    update_reproject_mat(scene);
+    update_reproject_mat(ctx.scene);
     _taa_info_uniform_buf->update((const uint8_t*)(&_taa_info), sizeof(TaaInfo));
     _desc_set->update_desc_set_buffer({_taa_info_uniform_buf});
 
-    QuadRenderer::render_scene(scene, res);
+    QuadRenderer::render_scene(ctx, res);
 
     if (_is_first_frame) {
         _is_first_frame = false;

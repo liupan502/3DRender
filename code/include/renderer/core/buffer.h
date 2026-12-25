@@ -59,8 +59,7 @@ namespace zr {
 
         class UniformBuffer {
         public:
-            // UniformBuffer() = default;
-            UniformBuffer(uint32_t  binding_idx, 
+            UniformBuffer(rhi::RHI& rhi, uint32_t binding_idx,
                     uint32_t size, uint32_t element_count = 1);
             inline uint32_t get_binding_idx() const { return _binding_idx;};
             
@@ -79,6 +78,7 @@ namespace zr {
             virtual void create_handles(uint32_t size);
 
         private:
+            rhi::RHI* _rhi{nullptr};
             uint32_t _binding_idx{};
             
             uint32_t _data_size;

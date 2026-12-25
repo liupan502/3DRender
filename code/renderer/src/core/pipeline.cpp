@@ -14,7 +14,7 @@
 // #include "../../vulkan/vulkan_util.h"
 using namespace zr::core;
 
-Pipeline::Pipeline(PipelineFeature feature) : _feature(feature) {
+Pipeline::Pipeline(rhi::RHI& rhi, PipelineFeature feature) : _rhi(&rhi), _feature(feature) {
 }
 
 void Pipeline::create_vtx_input_state() {
@@ -37,7 +37,7 @@ bool Pipeline::create(std::shared_ptr<FgRenderPass> fg_render_pass,
     ci.pStages = _shader_cis.data();
 
     // viewport state
-    VkExtent2D extent = fg_render_pass->get_display_size();
+    rhi::Extent2D extent = fg_render_pass->get_display_size();
     create_viewport_state(glm::vec2((float)extent.width, (float)extent.height));
     ci.pViewportState = &_viewport_state;
 
@@ -339,7 +339,7 @@ void BasePipeline::build_rhi_pipeline() {
         ci.content = const_cast<uint8_t*>(variant.vert);
         ci.len = variant.vert_size;
         ci.is_bin = true;
-        _ci.vertex_shader = rhi::rhi_instance->create_shader_module(ci);
+        _ci.vertex_shader = _rhi->create_shader_module(ci);
     }
     {
         rhi::ShaderModuleCreateInfo ci{};
@@ -347,7 +347,7 @@ void BasePipeline::build_rhi_pipeline() {
         ci.content = const_cast<uint8_t*>(variant.frag);
         ci.len = variant.frag_size;
         ci.is_bin = true;
-        _ci.fragment_shader = rhi::rhi_instance->create_shader_module(ci);
+        _ci.fragment_shader = _rhi->create_shader_module(ci);
     }
 
     // vertex input
@@ -405,12 +405,12 @@ void BasePipeline::build_rhi_pipeline() {
 
     _ci.viewport = {0, 0, 0, 0};
     _ci.descriptor_set_layout = _desc_layout->get_rhi_layout();
-    _rhi_pipeline = rhi::rhi_instance->create_graphics_pipeline(_ci);
+    _rhi_pipeline = _rhi->create_graphics_pipeline(_ci);
 }
 
-BasePipeline::BasePipeline(std::shared_ptr<FgRenderPass> fg_render_pass,
-        uint32_t subpass_idx, PipelineFeature feature) : Pipeline(feature) {
-    _desc_layout = std::make_shared<BaseDescriptorLayout>(feature);
+BasePipeline::BasePipeline(rhi::RHI& rhi, std::shared_ptr<FgRenderPass> fg_render_pass,
+        uint32_t subpass_idx, PipelineFeature feature) : Pipeline(rhi, feature) {
+    _desc_layout = std::make_shared<BaseDescriptorLayout>(*_rhi, feature);
     build_rhi_pipeline();
 }
 
@@ -424,7 +424,7 @@ PipelineLayout::PipelineLayout(std::shared_ptr<Device> device,
 }
 
 std::shared_ptr<DescriptorSet> Pipeline::get_available_desc_set() {
-    return std::make_shared<DescriptorSet>(_desc_layout->get_rhi_layout());
+    return std::make_shared<DescriptorSet>(*_rhi, _desc_layout->get_rhi_layout());
 }
 
 Pipeline::~Pipeline() {
@@ -560,13 +560,17 @@ bool LightInfo::has_light() {
 
 PipelineFeature::PipelineFeature(LightInfo light_info, std::shared_ptr<sg::Material> material,
                 std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
-                rhi::SampleCount sample_count, uint32_t color_attachment_count) :
+                rhi::SampleCount sample_count, uint32_t color_attachment_count,
+                int cull_mode_override) :
                             _light_info(light_info), _vtx_attrs(vtx_attrs),
                             _sample_count(sample_count),
                             _color_attachment_count(color_attachment_count){
     if (material) {
         _material_ability = material->get_ability();
         _custom_shader_desc = material->get_shader_desc();
+    }
+    if (cull_mode_override >= 0) {
+        _material_ability.cull_mode = static_cast<uint32_t>(cull_mode_override) & 0x3u;
     }
 }
 

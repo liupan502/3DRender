@@ -4,7 +4,6 @@
 #include <unordered_set>
 #include <string>
 #include <vector>
-#include <vulkan/vulkan.h>
 
 #include <memory>
 
@@ -13,9 +12,6 @@
 #include <rhi/rhi.h>
 namespace zr {
 
-    namespace sg {
-        class Scene;
-    };
     namespace core {
         class FgRenderTextureResource;
         class FrameGraph;
@@ -28,6 +24,7 @@ namespace zr {
         class Swapchain;
         class Image;
         class Framebuffer;
+        struct RenderFrameContext;
 
         struct PassResources {
             std::vector<rhi::TextureRef> input_textures;
@@ -36,7 +33,6 @@ namespace zr {
 
         class FgRenderpassSetupData{
         public:
-            sg::Scene** pp_scene;
             std::shared_ptr<RendererInterface> renderer_interface;
         };
 
@@ -53,8 +49,8 @@ namespace zr {
             void add_color_output(const std::string& name, const rhi::AttachmentInfo& attachment_info);
             void add_preserve(const std::string& name);
             bool add_texture_sample(const std::string& name);
-            void prepare(const PassResources& res);
-            void execute(const PassResources& res);
+            void prepare(const PassResources& res, const RenderFrameContext& ctx);
+            void execute(const PassResources& res, const RenderFrameContext& ctx);
             std::unordered_set<std::string> get_outputs() const;
             void set_pipeline_mgr(std::shared_ptr<PipelineManager> mgr);
 
@@ -126,7 +122,7 @@ namespace zr {
 
             rhi::SampleCount get_sample_count();
 
-            VkExtent2D get_display_size();
+            rhi::Extent2D get_display_size();
 
             protected:
             std::vector<std::shared_ptr<ImageView>> extenal_get_views(const std::vector<std::string>& names);

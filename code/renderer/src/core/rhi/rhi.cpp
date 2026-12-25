@@ -1,14 +1,12 @@
 #include <rhi/rhi.h>
 #include <rhi/vulkan/vulkan_rhi.h>
+#include <memory>
 
 namespace rhi {
 
-RHI* rhi_instance = nullptr;
-
-void init(const void* window_handle)
+std::unique_ptr<RHI> create_rhi()
 {
-    rhi_instance = new VulkanRHI();
-    rhi_instance->init(window_handle);
+    return std::make_unique<VulkanRHI>();
 }
 
 }

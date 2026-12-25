@@ -105,7 +105,7 @@ namespace zr {
             VkImage _vk_image {VK_NULL_HANDLE};
             VkDeviceMemory _vk_image_memory{VK_NULL_HANDLE};
 
-            VmaAllocation _vma_alloc;
+            VmaAllocation _vma_alloc{VK_NULL_HANDLE};
 
         };
     }

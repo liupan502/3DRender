@@ -10,6 +10,7 @@
 #include <core/renderers/sky_renderer.h>
 #include <core/pipeline_manager.h>
 #include <core/command_buffer.h>
+#include <core/render_cache.h>
 #include <rhi/rhi.h>
 #include <rhi/rhi_resource.h>
 #include <rhi/vulkan/vulkan_rhi.h>
@@ -23,12 +24,14 @@ using namespace zr;
 #ifdef PLATFORM_ANDROID
 
 bool MultiPassRenderer::init(AAssetManager* asset_mgr, ANativeWindow* window,
-        rhi::SampleCount sample_count, VkFormat swapchain_fmt) {
+        rhi::SampleCount sample_count) {
     LOGD("renderer init start");
     (void)asset_mgr;
-    (void)swapchain_fmt;
-    rhi::init(window);
-    _context = static_cast<rhi::VulkanRHI*>(rhi::rhi_instance)->get_context();
+    _rhi = rhi::create_rhi();
+    _rhi->init(window);
+    if (auto* vk_rhi = dynamic_cast<rhi::VulkanRHI*>(_rhi.get())) {
+        _context = vk_rhi->get_context();
+    }
     LOGD("context init success");
     
     return init_internel(sample_count);
@@ -36,29 +39,33 @@ bool MultiPassRenderer::init(AAssetManager* asset_mgr, ANativeWindow* window,
 
 #elif  PLATFORM_GLFW
 bool  MultiPassRenderer::init(GLFWwindow* window, 
-            rhi::SampleCount sample_count, VkFormat swapchain_fmt) {
-    (void)swapchain_fmt;
-    rhi::init(window);
-    _context = static_cast<rhi::VulkanRHI*>(rhi::rhi_instance)->get_context();
+            rhi::SampleCount sample_count) {
+    _rhi = rhi::create_rhi();
+    _rhi->init(window);
+    if (auto* vk_rhi = dynamic_cast<rhi::VulkanRHI*>(_rhi.get())) {
+        _context = vk_rhi->get_context();
+    }
     return init_internel(sample_count);
 } 
 #endif
 
 MultiPassRenderer::MultiPassRenderer() {
-    _scene = new sg::Scene*;
 }
 
 MultiPassRenderer::~MultiPassRenderer() {
-    delete _scene;
-    _scene = nullptr;
-
-    _fg = nullptr;
-
+    _render_cache.reset();
+    _fg.reset();
+    _context.reset();
+    _rhi.reset();
 }
 
 bool MultiPassRenderer::init_internel(rhi::SampleCount sample_count) {
+    if (!_rhi) {
+        return false;
+    }
     _sample_count = sample_count;
-    _fg = std::make_shared<core::FrameGraph>();
+    _fg = std::make_shared<core::FrameGraph>(*_rhi);
+    _render_cache = std::make_unique<core::RenderCache>(*_rhi);
     // add_transmittance_pass();
     // add_sky_view_pass();
     add_main_pass();
@@ -78,30 +85,35 @@ void MultiPassRenderer::render_scene(std::shared_ptr<engine::View> view) {
     }
     std::shared_ptr<sg::Scene> scene = view->get_scene();
     scene->update();
-    scene->upload(_context->get_device());
-    scene->update_light();
     scene->pre_frame();
-    *_scene = scene.get();
+    _render_cache->upload_scene(*scene);
+    _render_cache->update_scene(*scene);
     std::shared_ptr<sg::PerspectiveCamera> camera = std::dynamic_pointer_cast<sg::PerspectiveCamera>(scene->get_active_camera());
-
-    camera->set_aspect_ratio(_viewport.width / (float)_viewport.height);
-    prepare_taa();
-
-    if (!rhi::rhi_instance->begin_frame()) {
+    if (!camera) {
         return;
     }
-    _fg->set_swapchain_texture(rhi::rhi_instance->get_swapchain_texture());
-    _fg->execute(/*active_frame_idx*/);
-    rhi::rhi_instance->end_frame();
 
-    rhi::rhi_instance->present();
+    camera->set_aspect_ratio(_viewport.width / (float)_viewport.height);
+    prepare_taa(*scene);
+
+    if (!_rhi->begin_frame()) {
+        return;
+    }
+    _fg->set_swapchain_texture(_rhi->get_swapchain_texture());
+    _fg->execute(*scene, *_render_cache);
+    _rhi->end_frame();
+
+    _rhi->present();
 
     ++_frame_id;
 }
 
 
-void MultiPassRenderer::prepare_taa() {
-    auto camera = (*_scene)->get_active_camera();
+void MultiPassRenderer::prepare_taa(sg::Scene& scene) {
+    auto camera = scene.get_active_camera();
+    if (!camera) {
+        return;
+    }
     _camera_info.proj_mat = camera->get_projection();
     _camera_info.view_mat = camera->get_view();
 
@@ -137,20 +149,19 @@ std::shared_ptr<core::TaaRenderer> MultiPassRenderer::get_taa_render() {
 void MultiPassRenderer::add_main_pass() {
     std::shared_ptr<core::FgRenderPass> main_pass = _fg->add_pass("main_pass", false);
     core::FgRenderpassSetupData set_up;
-    set_up.pp_scene = _scene;
     set_up.renderer_interface = std::make_shared<core::LightRenderer>();
     set_up.renderer_interface->set_aa_option(core::AA_OPTION_TAA);
     set_up.renderer_interface->set_camera_info(&_camera_info);
     // set_up.renderer_interface = std::make_shared<core::QuadRenderer>();
     main_pass->set_setup_data(set_up);
 
-    std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
+    const rhi::SwapchainInfo swapchain_info = _rhi->get_swapchain_info();
 
     rhi::AttachmentInfo color_output_info{};
     color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
     color_output_info.depth = 1;
-    color_output_info.width = sc->get_display_size().width;
-    color_output_info.height = sc->get_display_size().height;
+    color_output_info.width = swapchain_info.width;
+    color_output_info.height = swapchain_info.height;
     color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     if (_sample_count != rhi::SampleCount::SC_COUNT_1) {
         color_output_info.img_usage |= rhi::TextureCreateFlagBit::Memoryless;
@@ -174,8 +185,8 @@ void MultiPassRenderer::add_main_pass() {
     rhi::AttachmentInfo velocity_output_info{};
     velocity_output_info.fmt = rhi::ColorFormat::R16G16_SFLOAT;
     velocity_output_info.depth = 1;
-    velocity_output_info.width = sc->get_display_size().width;
-    velocity_output_info.height = sc->get_display_size().height;
+    velocity_output_info.width = swapchain_info.width;
+    velocity_output_info.height = swapchain_info.height;
     velocity_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     velocity_output_info.layer = 0;
     velocity_output_info.level = 0;
@@ -218,7 +229,6 @@ void MultiPassRenderer::add_output_pass() {
     std::shared_ptr<core::FgRenderPass> output_pass = _fg->add_pass("output_pass", true);
 
     core::FgRenderpassSetupData set_up;
-    set_up.pp_scene = _scene;
     set_up.renderer_interface = std::make_shared<core::QuadRenderer>();
     output_pass->set_setup_data(set_up);
     // output_pass->add_color_input("main_pass_color_resloved_output");
@@ -231,15 +241,15 @@ void MultiPassRenderer::add_output_pass() {
     // std::string tex_sample_name = "sky_view_pass_output";
     // std::string tex_sample_name = "transmittance_pass_output";
     output_pass->add_texture_sample(tex_sample_name);
-    std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
+    const rhi::SwapchainInfo swapchain_info = _rhi->get_swapchain_info();
     rhi::AttachmentInfo color_output_info{};
     // Keep the final output format consistent with the swapchain image it renders into.
-    color_output_info.fmt = (sc->get_suitable_format() == VK_FORMAT_B8G8R8A8_SRGB)
+    color_output_info.fmt = (swapchain_info.format == rhi::ColorFormat::B8G8R8A8_SRGB)
                           ? rhi::ColorFormat::B8G8R8A8_SRGB
                           : rhi::ColorFormat::R8G8B8A8_SRGB;
     color_output_info.depth = 1;
-    color_output_info.width = sc->get_display_size().width;
-    color_output_info.height = sc->get_display_size().height;
+    color_output_info.width = swapchain_info.width;
+    color_output_info.height = swapchain_info.height;
     color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
     color_output_info.layer = 0;
     color_output_info.level = 0;
@@ -256,13 +266,12 @@ void MultiPassRenderer::add_taa_pass() {
     // uint32_t size = sizeof(taa_info);
     // uint32_t tmp = size + 1;
 
-    std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
-    auto width = sc->get_display_size().width;
-    auto height = sc->get_display_size().height;
+    const rhi::SwapchainInfo swapchain_info = _rhi->get_swapchain_info();
+    auto width = swapchain_info.width;
+    auto height = swapchain_info.height;
 
     std::shared_ptr<core::FgRenderPass> taa_pass = _fg->add_pass("taa_pass", false);
     core::FgRenderpassSetupData set_up;
-    set_up.pp_scene = _scene;
     auto taa_renderer = std::make_shared<core::TaaRenderer>();
     taa_renderer->set_frame_size(glm::vec2(width, height));
     _render_map.insert({"taa_render", {taa_renderer}});
@@ -302,9 +311,9 @@ void MultiPassRenderer::add_bloom_pass() {
 
 
     // add down sample passes
-    std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
-    uint16_t width = sc->get_display_size().width / 2;
-    uint16_t height = sc->get_display_size().height / 2;
+    const rhi::SwapchainInfo swapchain_info = _rhi->get_swapchain_info();
+    uint16_t width = swapchain_info.width / 2;
+    uint16_t height = swapchain_info.height / 2;
 
     // uint16_t width = sc->get_display_size().width;
     // uint16_t height = sc->get_display_size().height;
@@ -317,8 +326,7 @@ void MultiPassRenderer::add_bloom_pass() {
         std::string pass_name = ss.str();
         std::shared_ptr<core::FgRenderPass> bloom_down_sample_pass = _fg->add_pass(pass_name);
         core::FgRenderpassSetupData set_up;
-        set_up.pp_scene = _scene;
-        // set_up.renderer_interface 
+            // set_up.renderer_interface
         auto renderer = std::make_shared<core::BloomDownSampleRenderer>();
         core::BloomDownSampleRenderer::Parameters params = {};
         params.level = i;
@@ -367,8 +375,7 @@ void MultiPassRenderer::add_bloom_pass() {
 
         std::shared_ptr<core::FgRenderPass> bloom_up_sample_pass = _fg->add_pass(pass_name);
         core::FgRenderpassSetupData set_up;
-        set_up.pp_scene = _scene;
-        // set_up.renderer_interface 
+            // set_up.renderer_interface
         auto renderer = std::make_shared<core::BloomUpSampleRenderer>();
         core::BloomUpSampleRenderer::Parameters params{};
         params.level = (level - i - 1);
@@ -414,15 +421,14 @@ void MultiPassRenderer::add_color_grading_pass() {
     std::shared_ptr<core::FgRenderPass> color_grading_pass = _fg->add_pass("color_grading_pass", true);
 
     core::FgRenderpassSetupData set_up;
-    set_up.pp_scene = _scene;
     auto renderer = std::make_shared<core::ColorGradingRenderer>();
     renderer->set_color_grading_path("shaders/color_grading.bin");
     set_up.renderer_interface = renderer;
     color_grading_pass->set_setup_data(set_up);
 
-    std::shared_ptr<core::Swapchain> sc = _context->get_swapchain();
-    uint16_t width = sc->get_display_size().width;
-    uint16_t height = sc->get_display_size().height;
+    const rhi::SwapchainInfo swapchain_info = _rhi->get_swapchain_info();
+    uint16_t width = swapchain_info.width;
+    uint16_t height = swapchain_info.height;
 
     rhi::AttachmentInfo color_output_info{};
     color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
@@ -446,7 +452,6 @@ void MultiPassRenderer::add_transmittance_pass() {
     std::shared_ptr<core::FgRenderPass> transmittance_pass = _fg->add_pass("transmittance_pass");
 
     core::FgRenderpassSetupData set_up;
-    set_up.pp_scene = _scene;
     set_up.renderer_interface = std::make_shared<core::TransmittanceLutRenderer>();
     transmittance_pass->set_setup_data(set_up);
     
@@ -470,7 +475,6 @@ void MultiPassRenderer::add_sky_view_pass() {
     std::shared_ptr<core::FgRenderPass> sky_view_pass = _fg->add_pass("sky_view_pass");
 
     core::FgRenderpassSetupData set_up;
-    set_up.pp_scene = _scene;
     set_up.renderer_interface = std::make_shared<core::SkyViewLutRenderer>();
     sky_view_pass->set_setup_data(set_up);
     
@@ -492,22 +496,20 @@ void MultiPassRenderer::add_sky_view_pass() {
 }
 
 void MultiPassRenderer::set_viewport(int offset_x, int offset_y, uint16_t width, uint16_t height) {
-    _viewport = VkViewport{};
-    _viewport.minDepth = 0.0f;
-    _viewport.maxDepth = 1.0f;
+    _viewport = rhi::Viewport{};
+    _viewport.left = offset_x;
+    _viewport.top = offset_y;
     _viewport.width = width;
     _viewport.height = height;
-    _viewport.x = offset_x;
-    _viewport.y = offset_y;
 
-    // _fg->set_viewport(_viewport);
     if (get_taa_render()) {
         get_taa_render()->set_frame_size(glm::vec2(width, height));
     }
 }
 
 void MultiPassRenderer::wait_idle() {
-    auto device = _context->get_device()->get_device();
-    vkDeviceWaitIdle(device);
+    if (_rhi) {
+        _rhi->wait_idle();
+    }
 }
 

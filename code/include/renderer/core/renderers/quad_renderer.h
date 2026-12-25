@@ -9,8 +9,8 @@ namespace zr {
         class Buffer;
         class QuadRenderer : public RendererInterface {
         public:
-virtual void prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass, const PassResources& res) override;
-            virtual void render_scene(sg::Scene* scene, const PassResources& res) override;
+            virtual void prepare_renderpass(const RenderFrameContext& ctx, FgRenderPass* renderpass, const PassResources& res) override;
+            virtual void render_scene(const RenderFrameContext& ctx, const PassResources& res) override;
             virtual CreatePipelineFunc get_pipeline_creator() override;
 
             
@@ -30,7 +30,7 @@ virtual void prepare_renderpass(sg::Scene* scene, FgRenderPass* renderpass, cons
 
         class QuadPipeline : public Pipeline {
             public:
-            QuadPipeline(std::shared_ptr<FgRenderPass> render_pass, uint32_t subpass_idx, 
+            QuadPipeline(rhi::RHI& rhi, std::shared_ptr<FgRenderPass> render_pass, uint32_t subpass_idx,
                         PipelineFeature feature, 
                         const std::map<std::string, std::string>& shader_path_map, 
                         const std::vector<rhi::DescriptorBindingInfo>& binding_infos);

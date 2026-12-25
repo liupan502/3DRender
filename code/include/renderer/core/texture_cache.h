@@ -9,7 +9,7 @@ namespace core {
 
 class TexturePool {
 public:
-    static TexturePool& instance();
+    explicit TexturePool(rhi::RHI& rhi);
 
     rhi::TextureRef acquire(const rhi::TextureCreateInfo& ci);
 
@@ -21,14 +21,13 @@ public:
     TexturePool& operator=(const TexturePool&) = delete;
 
 private:
-    TexturePool() = default;
-
     struct Entry {
         rhi::TextureRef tex;
         rhi::TextureCreateInfo ci;
         bool available;
     };
 
+    rhi::RHI& _rhi;
     std::vector<Entry> _pool;
     std::mutex _mutex;
 };
