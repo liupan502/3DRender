@@ -252,9 +252,13 @@ void DescriptorSet::update_desc_set_buffer(std::vector<std::shared_ptr<UniformBu
     };
     _write_desc_sets.emplace_back(desc_write_set);*/
 
+    rhi::DescriptorSetRef desc_set = current_rhi_desc_set();
+    if (!desc_set) {
+        return;
+    }
     uint32_t write_count = std::min(desc_count, static_cast<uint32_t>(buffers.size()));
     for (uint32_t i = 0; i < write_count; i++) {
-        _rhi->update_desc_buffer(_rhi_desc_set, buffers[i]->get(), buffers[i]->get_binding_idx(),
+        _rhi->update_desc_buffer(desc_set, buffers[i]->get(), buffers[i]->get_binding_idx(),
             dst_arr_ele + i, 0, buffers[i]->get_data_size());
     }
 }
@@ -315,7 +319,11 @@ void DescriptorSet::update_desc_set_texture(rhi::SampleStateRef sampler, rhi::Te
         _write_desc_sets.emplace_back(desc_write_set);
     }*/
 
-    _rhi->update_desc_texture(_rhi_desc_set, sampler, image_view, binding_idx);
+    rhi::DescriptorSetRef desc_set = current_rhi_desc_set();
+    if (!desc_set) {
+        return;
+    }
+    _rhi->update_desc_texture(desc_set, sampler, image_view, binding_idx);
 }
 
 /*void DescriptorSet::update_desc_set_input_attachment(std::shared_ptr<ImageView> img_view, uint32_t binding_idx) {

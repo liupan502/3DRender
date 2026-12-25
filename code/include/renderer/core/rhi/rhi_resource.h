@@ -83,6 +83,7 @@ namespace rhi {
         TextureType type = TextureType::Texture2D;
         ColorFormat format = ColorFormat::R8G8B8A8_UNORM;
         TextureCreateFlags flags = 0;
+        SampleCount samples = SampleCount::SC_COUNT_1;
     };
 
     class Texture : public Resource {
@@ -272,6 +273,16 @@ namespace rhi {
         GraphicsPipelineCreateInfo _ci;
     };
 
+    enum class TextureLayout : uint8_t {
+        Undefined = 0,
+        ColorAttachment,
+        DepthStencilAttachment,
+        ShaderReadOnly,
+        TransferDst,
+        TransferSrc,
+        Present
+    };
+
     struct AttachmentInfo {
         public:
         uint32_t width = 0;
@@ -294,6 +305,8 @@ namespace rhi {
         // 对应的image是否在不同的frame buffer 中复用，如果复用则不同的frame buffer 中的image view 指向
         // 相同的image，反之则image 与image view一一对应
         bool is_reused = true;
+        rhi::TextureLayout initial_layout = rhi::TextureLayout::Undefined;
+        rhi::TextureLayout final_layout = rhi::TextureLayout::Undefined;
     };
 
     using Attachment = std::pair<AttachmentInfo, std::shared_ptr<Texture>>;
@@ -301,12 +314,15 @@ namespace rhi {
         std::vector<Attachment> color_attachments;
         Attachment depth_attachment;
         Attachment stencil_attachment;
+        // 与 color_attachments 一一对应；没有 resolve 的槽位 fmt == None
+        std::vector<Attachment> resolve_attachments;
         bool is_swapchain = false;
     };
 
     class RenderTarget : public Resource {
     public:
         RenderTarget(const RenderTargetCreateInfo& info) : _ci(info) {};
+        virtual ~RenderTarget() = default;
 
         SampleCount get_sample_count() const {
             if (!_ci.color_attachments.empty())

@@ -12,6 +12,7 @@
 #include <core/swapchain.h>
 #include <core/image.h>
 #include <vector>
+#include <algorithm>
 
 #ifdef PLATFORM_ANDROID
 #include <android/native_window.h>
@@ -63,10 +64,10 @@ VkSampleCountFlagBits sample_count_to_vk(SampleCount sc) {
 
 VkAttachmentLoadOp load_op_to_vk(AttachmentLoadOp op) {
     switch (op) {
-        case ALO_LOAD:     return VK_ATTACHMENT_LOAD_OP_LOAD;
-        case ALO_CLEAR:    return VK_ATTACHMENT_LOAD_OP_CLEAR;
+        case ALO_LOAD:      return VK_ATTACHMENT_LOAD_OP_LOAD;
+        case ALO_CLEAR:     return VK_ATTACHMENT_LOAD_OP_CLEAR;
         case ALO_DONT_CARE: return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        default:           return VK_ATTACHMENT_LOAD_OP_LOAD;
+        default:            return VK_ATTACHMENT_LOAD_OP_LOAD;
     }
 }
 
@@ -76,6 +77,37 @@ VkAttachmentStoreOp store_op_to_vk(AttachmentStoreOp op) {
         case ASO_DONT_CARE: return VK_ATTACHMENT_STORE_OP_DONT_CARE;
         default:            return VK_ATTACHMENT_STORE_OP_STORE;
     }
+}
+
+VkImageLayout texture_layout_to_vk(TextureLayout layout) {
+    switch (layout) {
+        case TextureLayout::ColorAttachment:        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        case TextureLayout::DepthStencilAttachment: return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        case TextureLayout::ShaderReadOnly:         return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        case TextureLayout::TransferDst:            return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        case TextureLayout::TransferSrc:            return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        case TextureLayout::Present:                return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        default:                                    return VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+}
+
+TextureLayout default_final_layout(bool is_depth, bool is_swapchain) {
+    if (is_swapchain) return TextureLayout::Present;
+    if (is_depth) return TextureLayout::DepthStencilAttachment;
+    return TextureLayout::ShaderReadOnly;
+}
+
+RenderPassKey::AttDesc make_attachment_key(const AttachmentInfo& info, bool is_depth,
+                                           bool is_swapchain) {
+    RenderPassKey::AttDesc desc;
+    desc.fmt = info.fmt;
+    desc.samples = info.samples;
+    desc.load_op = info.load_op;
+    desc.store_op = info.store_op;
+    desc.initial_layout = info.initial_layout;
+    desc.final_layout = info.final_layout != TextureLayout::Undefined
+        ? info.final_layout : default_final_layout(is_depth, is_swapchain);
+    return desc;
 }
 
 } // anonymous namespace
@@ -91,9 +123,13 @@ SwapchainInfo VulkanRHI::get_swapchain_info() const {
         return info;
     }
     auto swapchain = _context->get_swapchain();
+    if (!swapchain->valid()) {
+        return info;
+    }
     auto extent = swapchain->get_display_size();
     info.width = extent.width;
     info.height = extent.height;
+    info.image_count = static_cast<uint32_t>(swapchain->len());
     switch (swapchain->get_suitable_format()) {
         case VK_FORMAT_B8G8R8A8_SRGB:
             info.format = ColorFormat::B8G8R8A8_SRGB;
@@ -115,33 +151,266 @@ void VulkanRHI::wait_idle() {
     vkDeviceWaitIdle(_context->get_device()->get_device());
 }
 
+void VulkanRHI::create_frame_sync() {
+    auto device = _context->get_device();
+    const VkDevice vk_device = device->get_device();
+    _frame_syncs.clear();
+    _frame_syncs.resize(kMaxFramesInFlight);
+
+    VkSemaphoreCreateInfo semaphore_ci{};
+    semaphore_ci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+    VkFenceCreateInfo fence_ci{};
+    fence_ci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fence_ci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+
+    for (auto& sync : _frame_syncs) {
+        sync.cmd_buf = std::make_shared<zr::core::CommandBuffer>(device, device->get_cmd_pool());
+        CALL_VK(vkCreateSemaphore(vk_device, &semaphore_ci, nullptr, &sync.image_available));
+        CALL_VK(vkCreateFence(vk_device, &fence_ci, nullptr, &sync.in_flight));
+    }
+}
+
+void VulkanRHI::destroy_frame_sync() {
+    if (!_context || !_context->get_device()) {
+        _frame_syncs.clear();
+        return;
+    }
+    const VkDevice vk_device = _context->get_device()->get_device();
+    _cmd_buf.reset();
+    for (auto& sync : _frame_syncs) {
+        sync.cmd_buf.reset();
+        if (sync.image_available != VK_NULL_HANDLE) {
+            vkDestroySemaphore(vk_device, sync.image_available, nullptr);
+            sync.image_available = VK_NULL_HANDLE;
+        }
+        if (sync.in_flight != VK_NULL_HANDLE) {
+            vkDestroyFence(vk_device, sync.in_flight, nullptr);
+            sync.in_flight = VK_NULL_HANDLE;
+        }
+    }
+    _frame_syncs.clear();
+}
+
+void VulkanRHI::create_render_finished_semaphores(uint32_t count) {
+    destroy_render_finished_semaphores();
+    if (!_context || !_context->get_device() || count == 0) {
+        return;
+    }
+    const VkDevice vk_device = _context->get_device()->get_device();
+    VkSemaphoreCreateInfo semaphore_ci{};
+    semaphore_ci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    _render_finished_semaphores.resize(count, VK_NULL_HANDLE);
+    for (auto& semaphore : _render_finished_semaphores) {
+        CALL_VK(vkCreateSemaphore(vk_device, &semaphore_ci, nullptr, &semaphore));
+    }
+}
+
+void VulkanRHI::destroy_render_finished_semaphores() {
+    if (_context && _context->get_device()) {
+        const VkDevice vk_device = _context->get_device()->get_device();
+        for (auto& semaphore : _render_finished_semaphores) {
+            if (semaphore != VK_NULL_HANDLE) {
+                vkDestroySemaphore(vk_device, semaphore, nullptr);
+            }
+        }
+    }
+    _render_finished_semaphores.clear();
+}
+
+bool VulkanRHI::recreate_swapchain_internal() {
+    if (!_context) {
+        return false;
+    }
+    wait_idle();
+    _context->flush_retired();
+    // Destroy non-owning wrappers/views before the old swapchain is retired.
+    _swapchain_textures.clear();
+    if (!_context->recreate_swapchain({_desired_width, _desired_height})) {
+        _swapchain_dirty = true;
+        return false;
+    }
+    auto swapchain = _context->get_swapchain();
+    create_render_finished_semaphores(static_cast<uint32_t>(swapchain->len()));
+    ++_swapchain_generation;
+    _desired_width = 0;
+    _desired_height = 0;
+    _swapchain_dirty = false;
+    return true;
+}
+
+void VulkanRHI::request_swapchain_resize(uint32_t width, uint32_t height) {
+    _desired_width = width;
+    _desired_height = height;
+    _swapchain_dirty = true;
+}
+
 bool VulkanRHI::begin_frame() {
-    _current_image_index = _context->acquire_image(_context->get_semaphore());
-    if (_current_image_index == UINT32_MAX) {
+    if (!_context || !_context->get_device() || _frame_syncs.empty()) {
         return false;
     }
 
+    // Pending swapchain recreation is completed between frames. Skip this frame so
+    // the owner can rebuild extent-dependent render graph resources first.
+    if (_swapchain_dirty) {
+        recreate_swapchain_internal();
+        return false;
+    }
+
+    if (!_context->get_swapchain() || !_context->get_swapchain()->valid()) {
+        _swapchain_dirty = true;
+        return false;
+    }
+
+    const uint32_t slot = _frame_sequence % kMaxFramesInFlight;
+    FrameSync& sync = _frame_syncs[slot];
     auto device = _context->get_device();
-    _cmd_buf = std::make_shared<zr::core::CommandBuffer>(device, device->get_cmd_pool());
+    const VkDevice vk_device = device->get_device();
+
+    if (vkWaitForFences(vk_device, 1, &sync.in_flight, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
+        return false;
+    }
+    _context->set_retire_sequence(_frame_sequence);
+    _context->collect_retired(_frame_sequence);
+
+    uint32_t image_index = 0;
+    for (;;) {
+        VkResult acquire_result = _context->acquire_image(sync.image_available, &image_index);
+        if (acquire_result == VK_SUCCESS) {
+            break;
+        }
+        if (acquire_result == VK_SUBOPTIMAL_KHR) {
+            _swapchain_dirty = true;
+            break;
+        }
+        if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
+            // Let the renderer release graph resources attached to the old
+            // swapchain before we recreate it on the next frame.
+            _swapchain_dirty = true;
+            return false;
+        }
+        return false;
+    }
+
+    _current_slot = slot;
+    _current_image_index = image_index;
+    _cmd_buf = sync.cmd_buf;
+    _cmd_buf->reset();
     _cmd_buf->begin();
+    _frame_active = true;
     return true;
 }
 
 void VulkanRHI::end_frame() {
+    if (!_frame_active || !_cmd_buf || !_context || !_context->get_device()) {
+        return;
+    }
+
     _cmd_buf->end();
     auto device = _context->get_device();
-    // Wait on the swapchain acquire semaphore so it becomes unsignaled before the next acquire,
-    // then wait for the queue to finish so the command buffer can be safely released.
+    const uint32_t slot = _current_slot;
+    FrameSync& sync = _frame_syncs[slot];
+    const VkDevice vk_device = device->get_device();
+    CALL_VK(vkResetFences(vk_device, 1, &sync.in_flight));
+
+    VkSemaphore signal_semaphore = VK_NULL_HANDLE;
+    if (_current_image_index < _render_finished_semaphores.size()) {
+        signal_semaphore = _render_finished_semaphores[_current_image_index];
+    }
+
     _context->submit(device->get_cmd_queue()->get(), _cmd_buf->get(),
-                     _context->get_semaphore(), VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                     VK_NULL_HANDLE);
-    CALL_VK(vkQueueWaitIdle(device->get_cmd_queue()->get()));
+                     sync.image_available, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                     sync.in_flight, signal_semaphore);
+
+    _frame_active = false;
     _cmd_buf = nullptr;
+    ++_frame_sequence;
+}
+
+void VulkanRHI::present() {
+    if (!_context || !_context->get_device() || !_context->get_swapchain() ||
+        !_context->get_swapchain()->valid()) {
+        return;
+    }
+    VkSemaphore wait_semaphore = VK_NULL_HANDLE;
+    if (_current_image_index < _render_finished_semaphores.size()) {
+        wait_semaphore = _render_finished_semaphores[_current_image_index];
+    }
+    VkResult result = _context->present(_context->get_queue()->get(),
+                                        _current_image_index, wait_semaphore);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        _swapchain_dirty = true;
+    }
+}
+
+void VulkanRHI::transition_texture(TextureRef texture,
+                                   TextureLayout old_layout,
+                                   TextureLayout new_layout) {
+    if (!_frame_active || !_cmd_buf || !texture) {
+        return;
+    }
+    auto vk_tex = std::static_pointer_cast<vulkan::VulkanTexture>(texture);
+
+    VkPipelineStageFlags src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    VkPipelineStageFlags dst_stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    switch (old_layout) {
+        case TextureLayout::ColorAttachment:
+            src_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            break;
+        case TextureLayout::DepthStencilAttachment:
+            src_stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                        VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            break;
+        case TextureLayout::ShaderReadOnly:
+            src_stage = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            break;
+        case TextureLayout::TransferDst:
+        case TextureLayout::TransferSrc:
+            src_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            break;
+        default:
+            src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+            break;
+    }
+    switch (new_layout) {
+        case TextureLayout::ColorAttachment:
+            dst_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            break;
+        case TextureLayout::DepthStencilAttachment:
+            dst_stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                        VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            break;
+        case TextureLayout::ShaderReadOnly:
+            dst_stage = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            break;
+        case TextureLayout::TransferDst:
+        case TextureLayout::TransferSrc:
+            dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            break;
+        default:
+            dst_stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+            break;
+    }
+
+    vk_tex->set_layout(_cmd_buf->get(),
+                       texture_layout_to_vk(old_layout),
+                       texture_layout_to_vk(new_layout),
+                       src_stage, dst_stage);
 }
 
 void VulkanRHI::init(const void* window)
 {
     _context = std::make_shared<zr::RenderContext>();
+    _destroyed = false;
+    _frame_active = false;
+    _frame_sequence = 0;
+    _current_slot = 0;
+    _current_image_index = 0;
+    _swapchain_generation = 1;
+    _swapchain_textures.clear();
+    _render_pass_cache.clear();
 #ifdef PLATFORM_ANDROID
     ANativeWindow* native_window = static_cast<ANativeWindow*>(const_cast<void*>(window));
     _context->init(nullptr, native_window, VK_FORMAT_R8G8B8A8_SRGB);
@@ -151,6 +420,14 @@ void VulkanRHI::init(const void* window)
 #else
     (void)window;
 #endif
+    create_frame_sync();
+    auto swapchain = _context->get_swapchain();
+    if (swapchain && swapchain->valid()) {
+        create_render_finished_semaphores(static_cast<uint32_t>(swapchain->len()));
+        _swapchain_dirty = false;
+    } else {
+        _swapchain_dirty = true;
+    }
 }
 
 void VulkanRHI::destroy()
@@ -160,22 +437,18 @@ void VulkanRHI::destroy()
     }
     if (_context && _context->get_device()) {
         vkDeviceWaitIdle(_context->get_device()->get_device());
+        _context->flush_retired();
+        destroy_render_finished_semaphores();
+        destroy_frame_sync();
         const VkDevice device = _context->get_device()->get_device();
-        for (auto& entry : _framebuffer_cache) {
-            if (entry.second != VK_NULL_HANDLE) {
-                vkDestroyFramebuffer(device, entry.second, nullptr);
-            }
-        }
         for (auto& entry : _render_pass_cache) {
             if (entry.second != VK_NULL_HANDLE) {
                 vkDestroyRenderPass(device, entry.second, nullptr);
             }
         }
     }
-    _framebuffer_cache.clear();
     _render_pass_cache.clear();
     _swapchain_textures.clear();
-    _cmd_buf.reset();
     _current_render_pass = VK_NULL_HANDLE;
     _context.reset();
     _destroyed = true;
@@ -220,11 +493,15 @@ GraphicsPipelineRef VulkanRHI::create_graphics_pipeline(const GraphicsPipelineCr
 }
 
 RenderTargetRef VulkanRHI::create_render_target(const RenderTargetCreateInfo& info) {
-    return std::make_shared<vulkan::VulkanRenderTarget>(_context, info);
+    return std::make_shared<vulkan::VulkanRenderTarget>(
+        _context, info, get_or_create_render_pass(info));
 }
 
 TextureRef VulkanRHI::get_swapchain_texture() {
     auto swapchain = _context->get_swapchain();
+    if (!swapchain || !swapchain->valid()) {
+        return nullptr;
+    }
     auto& images = swapchain->get_display_images();
     if (_current_image_index >= images.size()) {
         return nullptr;
@@ -242,8 +519,8 @@ TextureRef VulkanRHI::get_swapchain_texture() {
     auto extent = swapchain->get_display_size();
 
     TextureCreateInfo ci;
-    ci.width = extent.width;
-    ci.height = extent.height;
+    ci.width = static_cast<uint16_t>(extent.width);
+    ci.height = static_cast<uint16_t>(extent.height);
     ci.depth = 1;
     ci.layer_num = 1;
     ci.mip_num = 1;
@@ -313,39 +590,51 @@ void VulkanRHI::update_desc_buffer(DescriptorSetRef desc, BufferRef buf, uint32_
 }
 
 void VulkanRHI::begin_render_pass(RenderTargetRef rt, const RenderPassParams& params) {
-    const auto& rt_ci = std::static_pointer_cast<vulkan::VulkanRenderTarget>(rt)->get_ci();
-    _current_render_pass = get_or_create_render_pass(rt_ci);
+    auto vk_rt = std::static_pointer_cast<vulkan::VulkanRenderTarget>(rt);
+    const auto& rt_ci = vk_rt->get_ci();
+    _current_render_pass = vk_rt->get_render_pass();
     _current_subpass = 0;
-
-    auto framebuffer = get_or_create_framebuffer(_current_render_pass, rt_ci);
 
     VkRenderPassBeginInfo rp_begin{};
     rp_begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     rp_begin.renderPass = _current_render_pass;
-    rp_begin.framebuffer = framebuffer;
+    rp_begin.framebuffer = vk_rt->get_framebuffer();
     rp_begin.renderArea.offset.x = params.vp.left;
     rp_begin.renderArea.offset.y = params.vp.top;
     rp_begin.renderArea.extent.width = params.vp.width;
     rp_begin.renderArea.extent.height = params.vp.height;
 
-    uint32_t clear_count = static_cast<uint32_t>(rt_ci.color_attachments.size());
-    if (rt_ci.depth_attachment.first.fmt != ColorFormat::None) clear_count++;
-    std::vector<VkClearValue> clear_values(clear_count);
-    clear_count = 0;
+    uint32_t attachment_index = 0;
     for (size_t i = 0; i < rt_ci.color_attachments.size(); i++) {
-        clear_values[clear_count].color.float32[0] = params.ci.color.r;
-        clear_values[clear_count].color.float32[1] = params.ci.color.g;
-        clear_values[clear_count].color.float32[2] = params.ci.color.b;
-        clear_values[clear_count].color.float32[3] = params.ci.color.a;
-        clear_count++;
+        attachment_index++;
+        if (i < rt_ci.resolve_attachments.size() &&
+            rt_ci.resolve_attachments[i].first.fmt != ColorFormat::None) {
+            attachment_index++;
+        }
+    }
+    const uint32_t depth_attachment_index = attachment_index;
+    if (rt_ci.depth_attachment.first.fmt != ColorFormat::None) {
+        attachment_index++;
+    }
+    std::vector<VkClearValue> clear_values(attachment_index);
+    attachment_index = 0;
+    for (size_t i = 0; i < rt_ci.color_attachments.size(); i++) {
+        clear_values[attachment_index].color.float32[0] = params.ci.color.r;
+        clear_values[attachment_index].color.float32[1] = params.ci.color.g;
+        clear_values[attachment_index].color.float32[2] = params.ci.color.b;
+        clear_values[attachment_index].color.float32[3] = params.ci.color.a;
+        attachment_index++;
+        if (i < rt_ci.resolve_attachments.size() &&
+            rt_ci.resolve_attachments[i].first.fmt != ColorFormat::None) {
+            attachment_index++;
+        }
     }
     if (rt_ci.depth_attachment.first.fmt != ColorFormat::None) {
-        clear_values[clear_count].depthStencil.depth = params.ci.depth;
-        clear_values[clear_count].depthStencil.stencil = params.ci.stencil;
-        clear_count++;
+        clear_values[depth_attachment_index].depthStencil.depth = params.ci.depth;
+        clear_values[depth_attachment_index].depthStencil.stencil = params.ci.stencil;
     }
-    rp_begin.clearValueCount = clear_count;
-    rp_begin.pClearValues = clear_values.data();
+    rp_begin.clearValueCount = static_cast<uint32_t>(clear_values.size());
+    rp_begin.pClearValues = clear_values.empty() ? nullptr : clear_values.data();
 
     vkCmdBeginRenderPass(_cmd_buf->get(), &rp_begin, VK_SUBPASS_CONTENTS_INLINE);
 
@@ -374,18 +663,21 @@ void VulkanRHI::end_render_pass() {
 VkRenderPass VulkanRHI::get_or_create_render_pass(const RenderTargetCreateInfo& rt_ci) {
     RenderPassKey key;
     for (const auto& color_att : rt_ci.color_attachments) {
-        RenderPassKey::AttDesc desc;
-        desc.fmt = color_att.first.fmt;
-        desc.samples = color_att.first.samples;
-        desc.load_op = color_att.first.load_op;
-        desc.store_op = color_att.first.store_op;
-        key.color_attachments.push_back(desc);
+        key.color_attachments.push_back(
+            make_attachment_key(color_att.first, false, rt_ci.is_swapchain));
+    }
+    key.resolve_attachments.reserve(key.color_attachments.size());
+    for (size_t i = 0; i < key.color_attachments.size(); ++i) {
+        if (i < rt_ci.resolve_attachments.size() &&
+            rt_ci.resolve_attachments[i].first.fmt != ColorFormat::None) {
+            key.resolve_attachments.push_back(
+                make_attachment_key(rt_ci.resolve_attachments[i].first, false, false));
+        } else {
+            key.resolve_attachments.push_back(RenderPassKey::AttDesc{});
+        }
     }
     if (rt_ci.depth_attachment.first.fmt != ColorFormat::None) {
-        key.depth_attachment.fmt = rt_ci.depth_attachment.first.fmt;
-        key.depth_attachment.samples = rt_ci.depth_attachment.first.samples;
-        key.depth_attachment.load_op = rt_ci.depth_attachment.first.load_op;
-        key.depth_attachment.store_op = rt_ci.depth_attachment.first.store_op;
+        key.depth_attachment = make_attachment_key(rt_ci.depth_attachment.first, true, false);
     }
     key.is_swapchain = rt_ci.is_swapchain;
 
@@ -398,39 +690,69 @@ VkRenderPass VulkanRHI::get_or_create_render_pass(const RenderTargetCreateInfo& 
 
     std::vector<VkAttachmentDescription> attachments;
     std::vector<VkAttachmentReference> color_refs;
+    std::vector<VkAttachmentReference> resolve_refs;
     VkAttachmentReference depth_ref{};
     bool has_depth = false;
+    bool has_resolve = false;
 
-    for (const auto& color_att : rt_ci.color_attachments) {
-        VkAttachmentDescription desc{};
-        desc.format = color_format_to_vk(color_att.first.fmt);
-        desc.samples = sample_count_to_vk(color_att.first.samples);
-        desc.loadOp = load_op_to_vk(color_att.first.load_op);
-        desc.storeOp = store_op_to_vk(color_att.first.store_op);
-        desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        desc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        desc.finalLayout = rt_ci.is_swapchain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-                                              : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        attachments.push_back(desc);
+    for (size_t i = 0; i < key.color_attachments.size(); ++i) {
+        const auto& color_desc = key.color_attachments[i];
+        VkAttachmentDescription color_attachment{};
+        color_attachment.format = color_format_to_vk(color_desc.fmt);
+        color_attachment.samples = sample_count_to_vk(color_desc.samples);
+        color_attachment.loadOp = load_op_to_vk(color_desc.load_op);
+        color_attachment.storeOp = store_op_to_vk(color_desc.store_op);
+        color_attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        color_attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        color_attachment.initialLayout = texture_layout_to_vk(color_desc.initial_layout);
+        color_attachment.finalLayout = texture_layout_to_vk(color_desc.final_layout);
+        attachments.push_back(color_attachment);
 
         VkAttachmentReference ref{};
         ref.attachment = static_cast<uint32_t>(attachments.size() - 1);
         ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color_refs.push_back(ref);
+
+        const auto& resolve_desc = key.resolve_attachments[i];
+        if (resolve_desc.fmt != ColorFormat::None) {
+            has_resolve = true;
+            VkAttachmentDescription resolve_attachment{};
+            resolve_attachment.format = color_format_to_vk(resolve_desc.fmt);
+            resolve_attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+            resolve_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            resolve_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            resolve_attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            resolve_attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            resolve_attachment.initialLayout =
+                texture_layout_to_vk(resolve_desc.initial_layout);
+            resolve_attachment.finalLayout =
+                texture_layout_to_vk(resolve_desc.final_layout);
+            attachments.push_back(resolve_attachment);
+
+            VkAttachmentReference resolve_ref{};
+            resolve_ref.attachment = static_cast<uint32_t>(attachments.size() - 1);
+            resolve_ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            resolve_refs.push_back(resolve_ref);
+        } else {
+            VkAttachmentReference unused{};
+            unused.attachment = VK_ATTACHMENT_UNUSED;
+            unused.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            resolve_refs.push_back(unused);
+        }
     }
 
-    if (rt_ci.depth_attachment.first.fmt != ColorFormat::None) {
-        VkAttachmentDescription desc{};
-        desc.format = color_format_to_vk(rt_ci.depth_attachment.first.fmt);
-        desc.samples = sample_count_to_vk(rt_ci.depth_attachment.first.samples);
-        desc.loadOp = load_op_to_vk(rt_ci.depth_attachment.first.load_op);
-        desc.storeOp = store_op_to_vk(rt_ci.depth_attachment.first.store_op);
-        desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        desc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        desc.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-        attachments.push_back(desc);
+    if (key.depth_attachment.fmt != ColorFormat::None) {
+        const auto& depth_desc = key.depth_attachment;
+        VkAttachmentDescription depth_attachment{};
+        depth_attachment.format = color_format_to_vk(depth_desc.fmt);
+        depth_attachment.samples = sample_count_to_vk(depth_desc.samples);
+        depth_attachment.loadOp = load_op_to_vk(depth_desc.load_op);
+        depth_attachment.storeOp = store_op_to_vk(depth_desc.store_op);
+        depth_attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        depth_attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth_attachment.initialLayout = texture_layout_to_vk(depth_desc.initial_layout);
+        depth_attachment.finalLayout = texture_layout_to_vk(depth_desc.final_layout);
+        attachments.push_back(depth_attachment);
 
         depth_ref.attachment = static_cast<uint32_t>(attachments.size() - 1);
         depth_ref.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -441,6 +763,7 @@ VkRenderPass VulkanRHI::get_or_create_render_pass(const RenderTargetCreateInfo& 
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     subpass.colorAttachmentCount = static_cast<uint32_t>(color_refs.size());
     subpass.pColorAttachments = color_refs.data();
+    subpass.pResolveAttachments = has_resolve ? resolve_refs.data() : nullptr;
     subpass.pDepthStencilAttachment = has_depth ? &depth_ref : nullptr;
 
     VkRenderPassCreateInfo rp_ci{};
@@ -457,54 +780,6 @@ VkRenderPass VulkanRHI::get_or_create_render_pass(const RenderTargetCreateInfo& 
 
     _render_pass_cache[key] = render_pass;
     return render_pass;
-}
-
-VkFramebuffer VulkanRHI::get_or_create_framebuffer(VkRenderPass render_pass, const RenderTargetCreateInfo& rt_ci) {
-    std::vector<VkImageView> image_views;
-    for (const auto& color_att : rt_ci.color_attachments) {
-        auto vk_tex = std::static_pointer_cast<vulkan::VulkanTexture>(color_att.second);
-        image_views.push_back(vk_tex->get_image_view());
-    }
-    if (rt_ci.depth_attachment.first.fmt != ColorFormat::None) {
-        auto vk_tex = std::static_pointer_cast<vulkan::VulkanTexture>(rt_ci.depth_attachment.second);
-        image_views.push_back(vk_tex->get_image_view());
-    }
-
-    auto key = std::make_pair(render_pass, image_views);
-    auto it = _framebuffer_cache.find(key);
-    if (it != _framebuffer_cache.end()) {
-        return it->second;
-    }
-
-    auto device = _context->get_device();
-
-    uint32_t width = 1, height = 1;
-    if (!rt_ci.color_attachments.empty()) {
-        width = rt_ci.color_attachments[0].first.width;
-        height = rt_ci.color_attachments[0].first.height;
-    } else if (rt_ci.depth_attachment.first.fmt != ColorFormat::None) {
-        width = rt_ci.depth_attachment.first.width;
-        height = rt_ci.depth_attachment.first.height;
-    }
-
-    VkFramebufferCreateInfo fb_ci{};
-    fb_ci.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-    fb_ci.renderPass = render_pass;
-    fb_ci.attachmentCount = static_cast<uint32_t>(image_views.size());
-    fb_ci.pAttachments = image_views.data();
-    fb_ci.width = width;
-    fb_ci.height = height;
-    fb_ci.layers = 1;
-
-    VkFramebuffer framebuffer = VK_NULL_HANDLE;
-    CALL_VK(vkCreateFramebuffer(device->get_device(), &fb_ci, nullptr, &framebuffer));
-
-    _framebuffer_cache[key] = framebuffer;
-    return framebuffer;
-}
-
-void VulkanRHI::present() {
-    _context->present(_context->get_queue()->get(), _current_image_index);
 }
 
 void VulkanRHI::draw(GraphicsPipelineRef pipeline, const RenderPrimitive& primitive, 
@@ -570,6 +845,4 @@ void VulkanRHI::draw(GraphicsPipelineRef pipeline, const RenderPrimitive& primit
     vkCmdDrawIndexed(_cmd_buf->get(), indexCount, instanceCount, indexOffset, 0, 0);
 }
 
-
-
-}
+} // namespace rhi

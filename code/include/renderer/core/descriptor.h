@@ -92,9 +92,13 @@ namespace zr {
         class DescriptorSet {
         public:
             DescriptorSet(rhi::RHI& rhi, rhi::DescriptorSetLayoutRef layout)
-                : _rhi(&rhi)
+                : _rhi(&rhi), _rhi_desc_set_layout(layout)
             {
-                _rhi_desc_set = _rhi->create_descriptor_set(layout);
+                const uint32_t frames = _rhi->frames_in_flight();
+                _rhi_desc_sets.reserve(frames);
+                for (uint32_t i = 0; i < frames; ++i) {
+                    _rhi_desc_sets.push_back(_rhi->create_descriptor_set(layout));
+                }
             };
             // inline VkDescriptorSet get() const { return _vk_desc_set;};
 
@@ -106,7 +110,9 @@ namespace zr {
             void update_desc_set_texture(rhi::SampleStateRef sampler, rhi::TextureRef img_view, 
                                 uint32_t binding_idx);
 
-            inline rhi::DescriptorSetRef get_rhi_desc_set() const { return _rhi_desc_set; }
+            inline rhi::DescriptorSetRef get_rhi_desc_set() const {
+                return current_rhi_desc_set();
+            }
 
             // void update_desc_set_input_attachment(std::shared_ptr<ImageView> img_view, uint32_t binding_idx);
 
@@ -126,8 +132,16 @@ namespace zr {
             uint16_t _img_current_idx = 0;
             std::vector<std::shared_ptr<Sampler>> _samplers;*/
 
+            rhi::DescriptorSetRef current_rhi_desc_set() const {
+                if (!_rhi || _rhi_desc_sets.empty()) {
+                    return nullptr;
+                }
+                const uint32_t frame = _rhi->current_frame_index() % _rhi_desc_sets.size();
+                return _rhi_desc_sets[frame];
+            }
+
             rhi::RHI* _rhi{nullptr};
-            rhi::DescriptorSetRef _rhi_desc_set = nullptr;
+            std::vector<rhi::DescriptorSetRef> _rhi_desc_sets;
             rhi::DescriptorSetLayoutRef _rhi_desc_set_layout;
         };
 

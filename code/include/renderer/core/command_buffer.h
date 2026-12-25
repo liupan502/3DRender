@@ -21,6 +21,7 @@ namespace zr {
 
             void begin();
             void end();
+            void reset();
 
             virtual ~CommandBuffer();
         private:

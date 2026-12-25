@@ -14,10 +14,14 @@ namespace rhi
     using DescriptorSetRef = std::shared_ptr<DescriptorSet>;
     using DescriptorSetLayoutRef = std::shared_ptr<DescriptorSetLayout>;
 
+    constexpr uint32_t kMaxFramesInFlight = 2;
+    constexpr uint32_t kDesktopSwapchainImageCount = 3;
+
     struct SwapchainInfo {
         uint32_t width = 0;
         uint32_t height = 0;
         ColorFormat format = ColorFormat::R8G8B8A8_SRGB;
+        uint32_t image_count = 0;
     };
 
     class RHI {
@@ -34,6 +38,15 @@ namespace rhi
         virtual SwapchainInfo get_swapchain_info() const = 0;
         virtual void wait_idle() = 0;
 
+        virtual uint32_t frames_in_flight() const = 0;
+        virtual uint32_t current_frame_index() const = 0;
+        virtual uint32_t current_image_index() const = 0;
+        virtual uint32_t swapchain_generation() const = 0;
+        virtual bool swapchain_needs_recreate() const = 0;
+        virtual void request_swapchain_resize(uint32_t width, uint32_t height) = 0;
+        virtual void transition_texture(TextureRef texture,
+                                        TextureLayout old_layout,
+                                        TextureLayout new_layout) = 0;
 
         virtual BufferRef create_buffer(const BufferCreateInfo& info) = 0;
 

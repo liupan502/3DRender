@@ -41,23 +41,9 @@ bool RenderContext::init(AAssetManager* asset_mgr, ANativeWindow* window, VkForm
     _device->set_cmd_pool(_cmd_pool);
     _queue = _device->get_cmd_queue();
 
-    _swap_chain = std::make_shared<core::Swapchain>(_physical_device, _device, vk_surface, swapchain_fmt);
+    _swap_chain = std::make_shared<core::Swapchain>(_device, swapchain_fmt);
+    _swapchain_format = swapchain_fmt;
     LOGD("Swapchain success")
-
-    // Create sync objects
-    VkSemaphoreCreateInfo semaphore_ci{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = 0,
-    };
-    CALL_VK(vkCreateSemaphore(_device->get_device(), &semaphore_ci, nullptr, &_vk_semaphore));
-
-    VkFenceCreateInfo fence_ci{
-        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = 0,
-    };
-    CALL_VK(vkCreateFence(_device->get_device(), &fence_ci, nullptr, &_vk_fence));
 
     return true;
 }
@@ -105,22 +91,8 @@ bool RenderContext::init(GLFWwindow* window, VkFormat swapchain_fmt) {
     _queue = _device->get_cmd_queue();
 
     _swap_chain = std::make_shared<core::Swapchain>(_device, swapchain_fmt);
+    _swapchain_format = swapchain_fmt;
     // LOGD("Swapchain success")
-
-    // Create sync objects
-    VkSemaphoreCreateInfo semaphore_ci{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = 0,
-    };
-    CALL_VK(vkCreateSemaphore(_device->get_device(), &semaphore_ci, nullptr, &_vk_semaphore));
-
-    VkFenceCreateInfo fence_ci{
-        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = 0,
-    };
-    CALL_VK(vkCreateFence(_device->get_device(), &fence_ci, nullptr, &_vk_fence));
 
     return true;
 }
@@ -164,18 +136,12 @@ void RenderContext::setup_debug_messenger()
 }
 
 RenderContext::~RenderContext() {
+    flush_retired();
     if (_debug_messenger != VK_NULL_HANDLE) {
         auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)
             vkGetInstanceProcAddr(_instance->get(), "vkDestroyDebugUtilsMessengerEXT");
         if (func) func(_instance->get(), _debug_messenger, nullptr);
     }
-    if (_vk_semaphore != VK_NULL_HANDLE) {
-        vkDestroySemaphore(_device->get_device(), _vk_semaphore, nullptr);
-    }
-    if (_vk_fence != VK_NULL_HANDLE) {
-        vkDestroyFence(_device->get_device(), _vk_fence, nullptr);
-    }
-
     _swap_chain = nullptr;
 
     _queue = nullptr;
@@ -191,25 +157,39 @@ RenderContext::~RenderContext() {
 
 }
 
-uint32_t RenderContext::acquire_image(VkSemaphore signal_semaphore, uint64_t timeout) {
-    VkResult result = vkAcquireNextImageKHR(
+bool RenderContext::recreate_swapchain(VkExtent2D desired_extent) {
+    if (!_device || !_swap_chain) {
+        return false;
+    }
+    VkSwapchainKHR old_swapchain = _swap_chain->get();
+    auto next = std::make_shared<core::Swapchain>(_device, _swapchain_format,
+                                                 desired_extent, old_swapchain);
+    if (!next || !next->valid()) {
+        return false;
+    }
+    _swap_chain = std::move(next);
+    return true;
+}
+
+VkResult RenderContext::acquire_image(VkSemaphore signal_semaphore, uint32_t* out_image_index,
+                                      uint64_t timeout) {
+    if (!_swap_chain || !_swap_chain->valid() || !out_image_index) {
+        return VK_ERROR_SURFACE_LOST_KHR;
+    }
+    return vkAcquireNextImageKHR(
         _device->get_device(),
         _swap_chain->get(),
         timeout,
         signal_semaphore,
         VK_NULL_HANDLE,
-        &_current_frame_index
+        out_image_index
     );
-
-    if (result != VK_SUCCESS) {
-        // Handle suboptimal or out-of-date errors
-        return UINT32_MAX;
-    }
-
-    return _current_frame_index;
 }
 
-void RenderContext::present(VkQueue queue, uint32_t image_index, VkSemaphore wait_semaphore) {
+VkResult RenderContext::present(VkQueue queue, uint32_t image_index, VkSemaphore wait_semaphore) {
+    if (!_swap_chain || !_swap_chain->valid()) {
+        return VK_ERROR_SURFACE_LOST_KHR;
+    }
 
     // The swapchain image is already transitioned to PRESENT_SRC_KHR by the final
     // render pass (its attachment finalLayout), so no extra barrier is needed here.
@@ -230,22 +210,52 @@ void RenderContext::present(VkQueue queue, uint32_t image_index, VkSemaphore wai
     present_info.pSwapchains = &swapchainHandle;
     present_info.pImageIndices = &image_index;
 
-    vkQueuePresentKHR(queue, &present_info);
+    return vkQueuePresentKHR(queue, &present_info);
+}
+
+void RenderContext::defer_release(std::function<void()> release) {
+    if (!release) {
+        return;
+    }
+    _retire_queue.emplace_back(_retire_sequence + 2, std::move(release));
+}
+
+void RenderContext::collect_retired(uint32_t completed_sequence) {
+    auto it = _retire_queue.begin();
+    while (it != _retire_queue.end()) {
+        if (it->first <= completed_sequence) {
+            if (it->second) {
+                it->second();
+            }
+            it = _retire_queue.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void RenderContext::flush_retired() {
+    for (auto& entry : _retire_queue) {
+        if (entry.second) {
+            entry.second();
+        }
+    }
+    _retire_queue.clear();
 }
 
 void RenderContext::submit(VkQueue queue, VkCommandBuffer cmd_buf, VkSemaphore wait_semaphore,
-                          VkPipelineStageFlags wait_stage, VkFence fence) {
-    VkSubmitInfo submit_info{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .pNext = nullptr,
-        .waitSemaphoreCount = wait_semaphore != VK_NULL_HANDLE ? 1u : 0u,
-        .pWaitSemaphores = wait_semaphore != VK_NULL_HANDLE ? &wait_semaphore : nullptr,
-        .pWaitDstStageMask = &wait_stage,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &cmd_buf,
-        .signalSemaphoreCount = 0,
-        .pSignalSemaphores = nullptr,
-    };
+                          VkPipelineStageFlags wait_stage, VkFence fence,
+                          VkSemaphore signal_semaphore) {
+    VkSubmitInfo submit_info{};
+    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit_info.pNext = nullptr;
+    submit_info.waitSemaphoreCount = wait_semaphore != VK_NULL_HANDLE ? 1u : 0u;
+    submit_info.pWaitSemaphores = wait_semaphore != VK_NULL_HANDLE ? &wait_semaphore : nullptr;
+    submit_info.pWaitDstStageMask = &wait_stage;
+    submit_info.commandBufferCount = 1;
+    submit_info.pCommandBuffers = &cmd_buf;
+    submit_info.signalSemaphoreCount = signal_semaphore != VK_NULL_HANDLE ? 1u : 0u;
+    submit_info.pSignalSemaphores = signal_semaphore != VK_NULL_HANDLE ? &signal_semaphore : nullptr;
 
-    vkQueueSubmit(queue, 1, &submit_info, fence);
+    CALL_VK(vkQueueSubmit(queue, 1, &submit_info, fence));
 }

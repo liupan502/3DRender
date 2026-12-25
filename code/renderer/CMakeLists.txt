@@ -13,8 +13,7 @@ add_library(z_renderer
         src/render_context.cpp
         src/render_frame.cpp
         src/render_target.cpp
-        #src/renderer.cpp
-        src/multipass_renderer.cpp
+        src/renderer.cpp
 
         # engine
         src/engine/view.cpp
@@ -56,7 +55,6 @@ add_library(z_renderer
         src/core/descriptor.cpp
         src/core/material_package.cpp
         src/core/framebuffer.cpp
-        src/core/texture_cache.cpp
         src/core/image.cpp
         src/core/image_view.cpp
         src/core/physical_device.cpp

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <memory>
 #include <assert.h>
+#include <algorithm>
 
 using namespace zr::core;
 
@@ -144,6 +145,7 @@ UniformBuffer::UniformBuffer(rhi::RHI& rhi, uint32_t binding_idx,
                              uint32_t size, uint32_t element_count) :
                              _rhi(&rhi),
                              _element_count(element_count),
+                             _frames_in_flight(rhi.frames_in_flight()),
                              _binding_idx(binding_idx), _data_size(size){
 
     
@@ -152,14 +154,25 @@ UniformBuffer::UniformBuffer(rhi::RHI& rhi, uint32_t binding_idx,
     create_handles(size);
 }
 
+uint32_t UniformBuffer::current_buffer_index() const {
+    if (!_rhi) {
+        return 0;
+    }
+    const uint32_t frame = (_frames_in_flight > 0)
+        ? (_rhi->current_frame_index() % _frames_in_flight)
+        : 0;
+    return frame * _element_count + (_active_element_idx % _element_count);
+}
+
 void UniformBuffer::update(const uint8_t* data, size_t size, 
             size_t offset, bool do_unmap) {
-    _rhi->update_buffer(_hw_buffers[_active_element_idx], (void*)data, size, offset);
+    _rhi->update_buffer(_hw_buffers[current_buffer_index()], (void*)data, size, offset);
 }
 
 void UniformBuffer::create_handles(uint32_t size) {
 
-    for (uint32_t i = 0; i < _element_count; i++) {
+    const uint32_t total_count = _element_count * std::max(1u, _frames_in_flight);
+    for (uint32_t i = 0; i < total_count; i++) {
         rhi::BufferCreateInfo ci;
         ci.size = size;
         ci.usage = rhi::BufferUsageFlagBit::UniformBuffer | 0;
@@ -169,5 +182,5 @@ void UniformBuffer::create_handles(uint32_t size) {
 }
 
 rhi::BufferRef UniformBuffer::get() const {
-    return _hw_buffers[_active_element_idx];
+    return _hw_buffers[current_buffer_index()];
 }

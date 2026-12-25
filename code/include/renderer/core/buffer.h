@@ -86,8 +86,10 @@ namespace zr {
             uint32_t _active_element_idx{0};
 
             uint32_t _element_count{1};
+            uint32_t _frames_in_flight{1};
 
             std::vector<rhi::BufferRef> _hw_buffers;
+            uint32_t current_buffer_index() const;
         };
     }
 }

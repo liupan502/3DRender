@@ -14,43 +14,32 @@ RectNode::RectNode(const std::string& name, float width, float height, std::shar
     Node(name){
     std::shared_ptr<DynamicMesh> mesh = this->add_component<DynamicMesh>();
 
+    constexpr uint32_t vertex_stride = 8 * sizeof(float);
     std::vector<std::vector<VertexAttribute>> vtx_attrs(1, std::vector<VertexAttribute>());
-    vtx_attrs[0].emplace_back(VertexAttribute(5 * sizeof(float), 0, rhi::VertexAttribute::Position));
-    vtx_attrs[0].emplace_back(VertexAttribute{5 * sizeof(float), sizeof(float) * 3, rhi::VertexAttribute::UV});
+    vtx_attrs[0].emplace_back(VertexAttribute(vertex_stride, 0, rhi::VertexAttribute::Position));
+    vtx_attrs[0].emplace_back(VertexAttribute{vertex_stride, sizeof(float) * 3, rhi::VertexAttribute::UV});
+    vtx_attrs[0].emplace_back(VertexAttribute{vertex_stride, sizeof(float) * 5, rhi::VertexAttribute::Normal});
     mesh->set_vtx_attrs(vtx_attrs);
 
     float uv_margin = 0.0f;
 
     std::vector<DynamicMesh::Vertex>& vertices = mesh->get_vertices();
     float half_width = width * 0.5f;
-    float half_height = height * 0.5;
-    float data_buf[5] = {0.0f};
-    // Mesh::Vertex vtx;
-    memset(data_buf, 0, sizeof(float) * 5);
-    data_buf[0] = -half_width;
-    data_buf[1] = -half_height;
-    // vtx.set_data()
-    data_buf[3] = uv_margin;
-    data_buf[4] = uv_margin;
-    vertices.emplace_back(DynamicMesh::Vertex(data_buf, 5 * sizeof(float)));
-    memset(data_buf, 0, sizeof(float) * 5);
-    data_buf[0] = half_width;
-    data_buf[1] = -half_height;
-    data_buf[3] = 1.0f - uv_margin;
-    data_buf[4] = uv_margin;
-    vertices.emplace_back(DynamicMesh::Vertex(data_buf, 5 * sizeof(float)));
-    memset(data_buf, 0, sizeof(float) * 5);
-    data_buf[0] = half_width;
-    data_buf[1] = half_height;
-    data_buf[3] = 1.0f - uv_margin;
-    data_buf[4] = 1.0f - uv_margin;
-    vertices.emplace_back(DynamicMesh::Vertex(data_buf, 5 * sizeof(float)));
-    memset(data_buf, 0, sizeof(float) * 5);
-    data_buf[0] = -half_width;
-    data_buf[1] = half_height;
-    data_buf[3] = uv_margin;
-    data_buf[4] = 1.0f - uv_margin;
-    vertices.emplace_back(DynamicMesh::Vertex(data_buf, 5 * sizeof(float)));
+    float half_height = height * 0.5f;
+    float data_buf[8] = {0.0f};
+    auto push_vertex = [&](float x, float y, float u, float v) {
+        memset(data_buf, 0, sizeof(data_buf));
+        data_buf[0] = x;
+        data_buf[1] = y;
+        data_buf[3] = u;
+        data_buf[4] = v;
+        data_buf[7] = 1.0f;
+        vertices.emplace_back(DynamicMesh::Vertex(data_buf, vertex_stride));
+    };
+    push_vertex(-half_width, -half_height, uv_margin, uv_margin);
+    push_vertex(half_width, -half_height, 1.0f - uv_margin, uv_margin);
+    push_vertex(half_width, half_height, 1.0f - uv_margin, 1.0f - uv_margin);
+    push_vertex(-half_width, half_height, uv_margin, 1.0f - uv_margin);
 
     std::vector<DynamicMesh::Triangle>& triangles = mesh->get_triangles();
     triangles.emplace_back(DynamicMesh::Triangle{0, 1, 2});

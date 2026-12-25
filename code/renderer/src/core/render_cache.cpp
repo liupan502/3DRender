@@ -74,6 +74,15 @@ bool same_texture_create_info(const rhi::TextureCreateInfo& lhs,
 }  // namespace
 
 struct RenderCache::Impl {
+    struct DynamicMeshState {
+        std::vector<rhi::BufferRef> vertex_buffers;
+        rhi::BufferRef index_buffer;
+        uint32_t vertex_capacity{0};
+        uint32_t index_capacity{0};
+        uint32_t vertex_size{0};
+        bool uploaded{false};
+    };
+
     struct MeshState {
         std::vector<rhi::BufferRef> vertex_buffers;
         rhi::BufferRef index_buffer;
@@ -81,6 +90,7 @@ struct RenderCache::Impl {
         uint32_t index_capacity{0};
         uint32_t vertex_size{0};
         bool uploaded{false};
+        std::vector<DynamicMeshState> dynamic_slots;
     };
 
     struct TextureState {
@@ -189,11 +199,7 @@ struct RenderCache::Impl {
         state.uploaded = true;
     }
 
-    void update_dynamic_mesh(sg::DynamicMesh& mesh, MeshState& state) {
-        if (!mesh.is_dirty() && state.uploaded) {
-            return;
-        }
-
+    void update_dynamic_mesh(sg::DynamicMesh& mesh, DynamicMeshState& state) {
         const auto& triangles = mesh.get_triangles();
         const auto& vertices = mesh.get_vertices();
         if (triangles.empty() || vertices.empty() || vertices[0].get_size() <= 0) {
@@ -252,15 +258,17 @@ struct RenderCache::Impl {
         state.uploaded = true;
     }
 
-    rhi::RenderPrimitive build_primitive(const sg::Mesh& mesh, const MeshState& state) {
+    rhi::RenderPrimitive build_primitive(const sg::Mesh& mesh,
+                                         const std::vector<rhi::BufferRef>& vertex_buffers,
+                                         const rhi::BufferRef& index_buffer) {
         rhi::RenderPrimitive primitive;
-        if (state.vertex_buffers.empty() || !state.index_buffer) {
+        if (vertex_buffers.empty() || !index_buffer) {
             return primitive;
         }
 
         const auto& attrs = mesh.get_vtx_attrs();
-        for (uint32_t i = 0; i < state.vertex_buffers.size(); i++) {
-            const auto& buffer = state.vertex_buffers[i];
+        for (uint32_t i = 0; i < vertex_buffers.size(); i++) {
+            const auto& buffer = vertex_buffers[i];
             if (!buffer) {
                 continue;
             }
@@ -284,7 +292,7 @@ struct RenderCache::Impl {
             }
         }
 
-        primitive.idx_buf = state.index_buffer;
+        primitive.idx_buf = index_buffer;
         primitive.index_format = mesh.get_index_format();
         return primitive;
     }
@@ -558,10 +566,20 @@ rhi::RenderPrimitive RenderCache::get_render_primitive(sg::Node& node) {
     auto& state = _impl->meshes[mesh.get()];
     if (auto* static_mesh = dynamic_cast<sg::StaticMesh*>(mesh.get())) {
         _impl->update_static_mesh(*static_mesh, state);
-    } else if (auto* dynamic_mesh = dynamic_cast<sg::DynamicMesh*>(mesh.get())) {
-        _impl->update_dynamic_mesh(*dynamic_mesh, state);
+        return _impl->build_primitive(*mesh, state.vertex_buffers, state.index_buffer);
     }
-    return _impl->build_primitive(*mesh, state);
+    if (auto* dynamic_mesh = dynamic_cast<sg::DynamicMesh*>(mesh.get())) {
+        const uint32_t frames = std::max(1u, _impl->rhi.frames_in_flight());
+        if (state.dynamic_slots.size() < frames) {
+            state.dynamic_slots.resize(frames);
+        }
+        const uint32_t slot = _impl->rhi.current_frame_index() % frames;
+        auto& dynamic_state = state.dynamic_slots[slot];
+        _impl->update_dynamic_mesh(*dynamic_mesh, dynamic_state);
+        return _impl->build_primitive(*mesh, dynamic_state.vertex_buffers,
+                                      dynamic_state.index_buffer);
+    }
+    return {};
 }
 
 std::shared_ptr<DescriptorSet> RenderCache::get_descriptor_set(sg::Node& node, Pipeline& pipeline) {

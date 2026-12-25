@@ -132,13 +132,22 @@ VulkanGraphicsPipeline::VulkanGraphicsPipeline(std::shared_ptr<zr::RenderContext
 }
 
 VulkanGraphicsPipeline::~VulkanGraphicsPipeline() {
-    auto device = _context->get_device();
-    if (_vk_pipeline != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device->get_device(), _vk_pipeline, nullptr);
+    if (!_context || !_context->get_device()) {
+        return;
     }
-    if (_vk_pipeline_layout != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device->get_device(), _vk_pipeline_layout, nullptr);
-    }
+    const VkDevice vk_device = _context->get_device()->get_device();
+    const VkPipeline pipeline = _vk_pipeline;
+    const VkPipelineLayout layout = _vk_pipeline_layout;
+    _vk_pipeline = VK_NULL_HANDLE;
+    _vk_pipeline_layout = VK_NULL_HANDLE;
+    _context->defer_release([vk_device, pipeline, layout]() {
+        if (pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(vk_device, pipeline, nullptr);
+        }
+        if (layout != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(vk_device, layout, nullptr);
+        }
+    });
 }
 
 VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint32_t subpass) {

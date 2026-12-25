@@ -5,14 +5,16 @@
 using namespace hmi_app;
 using namespace zr;
 bool Application::init(AAssetManager* asset_mgr, ANativeWindow* window) {
-    if (!_renderer.init(asset_mgr, window)) {
+    zr::NativeWindowHandle handle{};
+    handle.window = window;
+    handle.asset_manager = asset_mgr;
+    zr::RendererConfig config{};
+    if (!_renderer.init(handle, config)) {
         return false;
     }
 
     _window_width = ANativeWindow_getWidth(window);
     _window_height = ANativeWindow_getHeight(window);
-
-    _renderer.set_viewport(0, 0, _window_width, _window_height);
 
     _default_camera_pos = glm::vec4(0.0, -5.0f, 5.0f, 1.0f);
     _default_camera_target = glm::vec4(0.0, 5.0f, 0.0f, 1.0f);
@@ -53,7 +55,8 @@ bool Application::init(AAssetManager* asset_mgr, ANativeWindow* window) {
 }
 
 void Application::update(const std::string& json_content) {
-    _renderer.render_scene(_view);
+    (void)json_content;
+    _renderer.render(*_view);
 }
 
 glm::vec3 Application::click_at_plane(float x, float y, float a, float b, float c, float d) {

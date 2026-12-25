@@ -27,7 +27,10 @@ namespace zr {
 
         class Swapchain {
         public:
-            Swapchain(std::shared_ptr<Device> device, VkFormat target_format);
+            Swapchain(std::shared_ptr<Device> device, VkFormat target_format,
+                      VkExtent2D desired_extent = {0, 0},
+                      VkSwapchainKHR old_swapchain = VK_NULL_HANDLE);
+            inline bool valid() const { return _valid; }
             inline VkSwapchainKHR get() { return _vk_swapchain; };
             inline VkFormat get_suitable_format() const { return _suitable_fmt.format;};
             inline const std::vector<std::shared_ptr<ImageView>>& get_display_image_views() const {
@@ -57,6 +60,7 @@ namespace zr {
             std::vector<std::shared_ptr<ImageView>> _display_image_views;
             VkSurfaceFormatKHR _suitable_fmt{};
             VkExtent2D _display_size{};
+            bool _valid{false};
         };
     }
 }

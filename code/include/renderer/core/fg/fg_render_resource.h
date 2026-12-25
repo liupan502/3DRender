@@ -104,7 +104,7 @@ namespace zr{
             private:
             
             rhi::AttachmentInfo _attachment_info;
-            rhi::TextureCreateFlags _img_usage;
+            rhi::TextureCreateFlags _img_usage{0};
             uint16_t _first_pass_idx = UINT16_MAX;
             uint16_t _last_pass_idx = 0;
         };

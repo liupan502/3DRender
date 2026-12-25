@@ -2,8 +2,19 @@
 // Created by zhida.ji1 on 2022/8/15.
 //
 #pragma once
+#include <cstdint>
+#include <functional>
 #include <memory>
-#include "renderer.h"
+#include <utility>
+#include <vector>
+#include <vulkan/vulkan.h>
+
+#ifdef PLATFORM_ANDROID
+#include <android/asset_manager.h>
+#include <android/native_window.h>
+#elif PLATFORM_GLFW
+#include <GLFW/glfw3.h>
+#endif
 
 namespace zr{
     namespace core {
@@ -16,6 +27,7 @@ namespace zr{
         class DescriptorPool;
         class PipelineLayout;
         class DescriptorLayout;
+        class CommandBuffer;
     }
 
     class RenderContext{
@@ -37,19 +49,23 @@ namespace zr{
         // inline std::shared_ptr<core::PipelineLayout> get_pipeline_layout() { return _pipeline_layout;};
 
         // Swapchain management
-        uint32_t acquire_image(VkSemaphore signal_semaphore, uint64_t timeout = UINT64_MAX);
-        void present(VkQueue queue, uint32_t image_index, VkSemaphore wait_semaphore = VK_NULL_HANDLE);
+        bool recreate_swapchain(VkExtent2D desired_extent = {0, 0});
+        VkResult acquire_image(VkSemaphore signal_semaphore, uint32_t* out_image_index,
+                               uint64_t timeout = UINT64_MAX);
+        VkResult present(VkQueue queue, uint32_t image_index,
+                         VkSemaphore wait_semaphore = VK_NULL_HANDLE);
 
         // Command submission
         void submit(VkQueue queue, VkCommandBuffer cmd_buf, VkSemaphore wait_semaphore,
-                   VkPipelineStageFlags wait_stage, VkFence fence);
+                   VkPipelineStageFlags wait_stage, VkFence fence,
+                   VkSemaphore signal_semaphore = VK_NULL_HANDLE);
 
-        // Sync objects
-        VkSemaphore get_semaphore() const { return _vk_semaphore; }
-        VkFence get_fence() const { return _vk_fence; }
-
-        // Frame index tracking
-        uint32_t get_current_frame_index() const { return _current_frame_index; }
+        // Deferred GPU resource destruction: retire at least two frame sequences
+        // later, so both in-flight slots are guaranteed finished before release.
+        void set_retire_sequence(uint32_t sequence) { _retire_sequence = sequence; }
+        void defer_release(std::function<void()> release);
+        void collect_retired(uint32_t completed_sequence);
+        void flush_retired();
 
     private:
         void setup_debug_messenger();
@@ -59,16 +75,12 @@ namespace zr{
         std::shared_ptr<core::CommandPool> _cmd_pool;
         std::shared_ptr<core::Queue> _queue;
         std::shared_ptr<core::Swapchain> _swap_chain;
+        VkFormat _swapchain_format{VK_FORMAT_B8G8R8A8_SRGB};
+        uint32_t _retire_sequence{0};
+        std::vector<std::pair<uint32_t, std::function<void()>>> _retire_queue;
         // std::shared_ptr<core::DescriptorPool> _desc_pool;
         // std::shared_ptr<core::DescriptorLayout> _desc_layout;
         // std::shared_ptr<core::PipelineLayout> _pipeline_layout;
-
-        // Sync objects
-        VkSemaphore _vk_semaphore{VK_NULL_HANDLE};
-        VkFence _vk_fence{VK_NULL_HANDLE};
-
-        // Frame tracking
-        uint32_t _current_frame_index{0};
 
         VkDebugUtilsMessengerEXT _debug_messenger{VK_NULL_HANDLE};
     };

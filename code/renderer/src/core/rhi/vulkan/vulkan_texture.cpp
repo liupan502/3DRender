@@ -30,6 +30,16 @@ VkFormat VulkanTexture::color_format_to_vk(ColorFormat fmt) const {
     }
 }
 
+static VkSampleCountFlagBits texture_sample_count_to_vk(SampleCount sc) {
+    switch (sc) {
+        case SampleCount::SC_COUNT_1: return VK_SAMPLE_COUNT_1_BIT;
+        case SampleCount::SC_COUNT_2: return VK_SAMPLE_COUNT_2_BIT;
+        case SampleCount::SC_COUNT_4: return VK_SAMPLE_COUNT_4_BIT;
+        case SampleCount::SC_COUNT_8: return VK_SAMPLE_COUNT_8_BIT;
+        default:                      return VK_SAMPLE_COUNT_1_BIT;
+    }
+}
+
 VkImageType VulkanTexture::texture_type_to_vk_image_type(TextureType type) const {
     switch (type) {
         case TextureType::Texture2D:       return VK_IMAGE_TYPE_2D;
@@ -156,6 +166,7 @@ VulkanTexture::VulkanTexture(std::shared_ptr<zr::RenderContext> context,
     _vk_format     = color_format_to_vk(create_info.format);
     _img_type      = texture_type_to_vk_image_type(create_info.type);
     _vk_usage      = texture_flags_to_vk_usage(create_info.flags);
+    _sample_count  = texture_sample_count_to_vk(create_info.samples);
     _array_layer_count = create_info.layer_num;
     bool cubemap_enabled = create_info.type == TextureType::TextureCube ||
                           create_info.type == TextureType::TextureCubeArray;
@@ -180,6 +191,7 @@ VulkanTexture::VulkanTexture(std::shared_ptr<zr::RenderContext> context,
     _vk_format     = color_format_to_vk(create_info.format);
     _img_type      = texture_type_to_vk_image_type(create_info.type);
     _vk_usage      = texture_flags_to_vk_usage(create_info.flags);
+    _sample_count  = texture_sample_count_to_vk(create_info.samples);
     _array_layer_count = (create_info.type == TextureType::TextureCube ||
                           create_info.type == TextureType::TextureCubeArray) ? 6 : 1;
 
@@ -187,13 +199,31 @@ VulkanTexture::VulkanTexture(std::shared_ptr<zr::RenderContext> context,
 }
 
 VulkanTexture::~VulkanTexture() {
-    auto device = _context->get_device();
-    if (_vk_image_view != VK_NULL_HANDLE) {
-        vkDestroyImageView(device->get_device(), _vk_image_view, nullptr);
+    const VkImageView image_view = _vk_image_view;
+    _vk_image_view = VK_NULL_HANDLE;
+    const VkImage image = _vk_image;
+    _vk_image = VK_NULL_HANDLE;
+    const VmaAllocation allocation = _vma_alloc;
+    _vma_alloc = VK_NULL_HANDLE;
+    if (!_context || !_context->get_device()) {
+        return;
     }
-    if (_owns_image && _vk_image && _vma_alloc) {
-        vmaDestroyImage(device->get_vma_allocator(), _vk_image, _vma_alloc);
+    const VkDevice vk_device = _context->get_device()->get_device();
+    const VmaAllocator allocator = _context->get_device()->get_vma_allocator();
+    if (!_owns_image) {
+        if (image_view != VK_NULL_HANDLE) {
+            vkDestroyImageView(vk_device, image_view, nullptr);
+        }
+        return;
     }
+    _context->defer_release([vk_device, allocator, image_view, image, allocation]() {
+        if (image_view != VK_NULL_HANDLE) {
+            vkDestroyImageView(vk_device, image_view, nullptr);
+        }
+        if (image != VK_NULL_HANDLE && allocation != VK_NULL_HANDLE) {
+            vmaDestroyImage(allocator, image, allocation);
+        }
+    });
 }
 
 void VulkanTexture::set_layout(VkCommandBuffer cmd_buf,
@@ -213,9 +243,9 @@ void VulkanTexture::set_layout(VkCommandBuffer cmd_buf,
     VkImageSubresourceRange range{};
     range.aspectMask = format_to_aspect_mask(_vk_format);
     range.baseMipLevel = 0;
-    range.levelCount = 1;
+    range.levelCount = _create_info.mip_num;
     range.baseArrayLayer = 0;
-    range.layerCount = 1;
+    range.layerCount = _array_layer_count;
     barrier.subresourceRange = range;
 
     switch (old_layout) {
@@ -224,6 +254,13 @@ void VulkanTexture::set_layout(VkCommandBuffer cmd_buf,
             break;
         case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
             barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+            barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+            barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
             break;
         case VK_IMAGE_LAYOUT_PREINITIALIZED:
             barrier.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
@@ -532,9 +569,13 @@ VulkanSampleState::VulkanSampleState(std::shared_ptr<zr::RenderContext> context,
 }
 
 VulkanSampleState::~VulkanSampleState() {
-    if (_vk_sampler != VK_NULL_HANDLE) {
-        auto device = _context->get_device();
-        vkDestroySampler(device->get_device(), _vk_sampler, nullptr);
+    if (_vk_sampler != VK_NULL_HANDLE && _context && _context->get_device()) {
+        const VkDevice vk_device = _context->get_device()->get_device();
+        const VkSampler sampler = _vk_sampler;
+        _vk_sampler = VK_NULL_HANDLE;
+        _context->defer_release([vk_device, sampler]() {
+            vkDestroySampler(vk_device, sampler, nullptr);
+        });
     }
 }
 

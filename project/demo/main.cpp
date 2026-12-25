@@ -2,11 +2,7 @@
 #include <cmath>
 #include <GLFW/glfw3.h>
 
-#include "imgui.h"
-#include "imgui_impl_glfw.h"
-#include "imgui_impl_vulkan.h"
-
-#include <multipass_renderer.h>
+#include <renderer.h>
 #include <engine/view.h>
 #include <thread>
 #include <utils/file_helper.h>
@@ -44,9 +40,7 @@ using namespace zr;
 0.062449, 0.070921, 0.075917
 
 */
-std::shared_ptr<Renderer> renderer = nullptr;
-
-std::shared_ptr<MultiPassRenderer> multi_pass_render = nullptr;
+std::shared_ptr<Renderer> multi_pass_render = nullptr;
 
 std::shared_ptr<sg::Node> complex_car_node = nullptr;
 
@@ -80,13 +74,11 @@ void mainLoop() {
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         
-        static bool rendered = false;
-        if (!rendered) {
-            multi_pass_render->render_scene(render_view);
-        }
+        multi_pass_render->render(*render_view);
     }
     
     multi_pass_render->wait_idle();
+    multi_pass_render->shutdown();
     scene = nullptr;
     render_view = nullptr;
     geo_node = nullptr;
@@ -315,9 +307,12 @@ void init_vulkan() {
 
     
     zr::utils::FileHelper::set_assert_base_dir("C:/Users/ASUS/Documents/asserts/");
-    multi_pass_render = std::make_shared<MultiPassRenderer>();
-    multi_pass_render->init(window, rhi::SampleCount::SC_COUNT_1);
-    multi_pass_render->set_viewport(0, 0, 1080, 720);
+    multi_pass_render = std::make_shared<Renderer>();
+    NativeWindowHandle window_handle{};
+    window_handle.window = window;
+    RendererConfig config{};
+    config.samples = rhi::SampleCount::SC_COUNT_1;
+    multi_pass_render->init(window_handle, config);
 
     scene = std::make_shared<sg::Scene>();
 
@@ -378,8 +373,7 @@ void init_vulkan() {
 }
 
 void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
-    if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS ||
-        ImGui::GetIO().WantCaptureMouse) {
+    if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
         g_first_mouse = true;
         return;
     }
@@ -414,46 +408,11 @@ void initWindow() {
     glfwSetCursorPosCallback(window, mouse_callback);
 }
 
-void initImgui() {
-    
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable Gamepad Controls
-    ImGui::StyleColorsDark();
-
-    ImGui_ImplGlfw_InitForVulkan(window, true);
-
-    auto rc = multi_pass_render->getRenderContext().lock();
-    
-    ImGui_ImplVulkan_InitInfo init_info = {};
-    //init_info.ApiVersion = VK_API_VERSION_1_3;              // Pass in your value of VkApplicationInfo::apiVersion, otherwise will default to header version.
-    init_info.Instance = rc->get_instance()->get();
-    init_info.PhysicalDevice = rc->get_gpu()->get();
-    init_info.Device = rc->get_device()->get_device();
-    init_info.QueueFamily = rc->get_device()->get_graphic_queue_family_idx();
-    init_info.Queue = rc->get_queue()->get();
-    init_info.PipelineCache = nullptr;
-    init_info.DescriptorPool = nullptr;
-    init_info.DescriptorPoolSize = 256;
-
-    init_info.MinImageCount = 2;
-    init_info.ImageCount = 3;
-    init_info.Allocator = nullptr;
-    init_info.PipelineInfoMain.RenderPass = nullptr;
-    init_info.PipelineInfoMain.Subpass = 0;
-    init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-    init_info.CheckVkResultFn = nullptr;
-    ImGui_ImplVulkan_Init(&init_info);    
-}
-
 int main(int argc, char *argv[])
 {
      initWindow();
 
      init_vulkan();
-
-     initImgui();
 
      mainLoop();
 

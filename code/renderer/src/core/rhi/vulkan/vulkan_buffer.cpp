@@ -42,12 +42,26 @@ VulkanBuffer::VulkanBuffer(std::shared_ptr<zr::RenderContext> context,
 }
 
 VulkanBuffer::~VulkanBuffer() {
-    auto device = _context->get_device();
-    for (uint32_t i = 0; i < _vk_buffers.size(); i++) {
-        vkDestroyBuffer(device->get_device(), _vk_buffers[i], nullptr);
+    if (!_context || !_context->get_device()) {
+        _vk_buffers.clear();
+        _vk_device_memory = VK_NULL_HANDLE;
+        return;
     }
+    const VkDevice vk_device = _context->get_device()->get_device();
+    auto buffers = std::move(_vk_buffers);
     _vk_buffers.clear();
-    vkFreeMemory(device->get_device(), _vk_device_memory, nullptr);
+    const VkDeviceMemory memory = _vk_device_memory;
+    _vk_device_memory = VK_NULL_HANDLE;
+    _context->defer_release([vk_device, buffers = std::move(buffers), memory]() {
+        for (VkBuffer buffer : buffers) {
+            if (buffer != VK_NULL_HANDLE) {
+                vkDestroyBuffer(vk_device, buffer, nullptr);
+            }
+        }
+        if (memory != VK_NULL_HANDLE) {
+            vkFreeMemory(vk_device, memory, nullptr);
+        }
+    });
 }
 
 VkBuffer VulkanBuffer::get() const {

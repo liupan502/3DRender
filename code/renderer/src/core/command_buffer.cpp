@@ -44,3 +44,9 @@ void CommandBuffer::begin() {
 void CommandBuffer::end() {
     vkEndCommandBuffer(_vk_command_buffer);
 }
+
+void CommandBuffer::reset() {
+    if (_vk_command_buffer != VK_NULL_HANDLE) {
+        vkResetCommandBuffer(_vk_command_buffer, 0);
+    }
+}

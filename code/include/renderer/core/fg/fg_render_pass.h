@@ -14,7 +14,7 @@ namespace zr {
 
     namespace core {
         class FgRenderTextureResource;
-        class FrameGraph;
+        class RenderGraph;
         class RendererInterface;
         class PipelineManager;
         class CommandBuffer;
@@ -40,7 +40,7 @@ namespace zr {
 
             public:
             FgRenderPass() : _fg{nullptr}, _name("") {};
-            FgRenderPass(FrameGraph* fg, const std::string& pass_name) : _fg(fg), _name(pass_name) {};
+            FgRenderPass(RenderGraph* fg, const std::string& pass_name) : _fg(fg), _name(pass_name) {};
             virtual ~FgRenderPass();
             void add_depth_stencil_output(const std::string& name, const rhi::AttachmentInfo& attachment_info);
             bool add_depth_stencil_input(const std::string& name);
@@ -129,7 +129,7 @@ namespace zr {
 
             private:
             FgRenderpassSetupData _setup_data;
-            FrameGraph* _fg;
+            RenderGraph* _fg;
             std::string _name;
             std::vector<std::string> _depth_stencil_inputs;
             std::vector<std::string> _color_inputs;

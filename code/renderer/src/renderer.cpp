@@ -1,380 +1,489 @@
-//
-// Created by zhida.ji1 on 2022/8/16.
-//
-#include "renderer.h"
+#include <renderer.h>
 
-#include "render_context.h"
-#include "core/swapchain.h"
-#include "render_frame.h"
-#include "core/command_pool.h"
-#include "core/descriptor.h"
-#include "core/image_view.h"
-#include "core/image.h"
-#include "core/device.h"
-#include "core/physical_device.h"
-#include "core/swapchain.h"
-#include "core/render_pass.h"
-#include "core/pipeline.h"
-#include "core/pipeline_manager.h"
+#include <core/render_cache.h>
+#include <core/fg/frame_graph.h>
+#include <core/renderers/bloom.h>
+#include <core/renderers/color_grading.h>
+#include <core/renderers/light_renderer.h>
+#include <core/renderers/quad_renderer.h>
+#include <core/renderers/renderer_interface.h>
+#include <core/renderers/taa_renderer.h>
+#include <engine/view.h>
+#include <rhi/rhi.h>
+#include <rhi/rhi_resource.h>
+#include <scenegraph/components/camera.h>
+#include <scenegraph/scene.h>
 
-#include "core/core.h"
-#include "scenegraph/scene_graph.h"
-#include <scenegraph/components/skin.h>
+#include <glm/vec2.hpp>
 
-#include <utils/log.h>
-// #include "../vulkan/vulkan_util.h"
+#include <map>
+#include <memory>
+#include <string>
+#include <sstream>
+#include <utility>
+#include <vector>
 
 using namespace zr;
 
+namespace {
 
-#ifdef PLATFORM_ANDROID
+struct ImplPassRegistry {
+    std::map<std::string, std::vector<std::shared_ptr<core::RendererInterface>>> renderers;
+};
 
-bool Renderer::init(AAssetManager* asset_mgr, ANativeWindow* window,
-                    VkSampleCountFlagBits sample_count) {
-    LOGD("renderer init start");
-    _context = std::make_shared<RenderContext>();
-    _context->init(asset_mgr, window, VK_FORMAT_R8G8B8A8_SRGB);
-    LOGD("context init success");
-    
-    return init_internel(sample_count);
-}
+} // namespace
 
-#elif  PLATFORM_GLFW
-bool  Renderer::init(GLFWwindow* window, VkSampleCountFlagBits sample_count) {
-    _context = std::make_shared<RenderContext>();
-    _context->init(window, VK_FORMAT_B8G8R8A8_SRGB);
-    return init_internel(sample_count);
-} 
-#endif
+struct Renderer::Impl {
+    std::unique_ptr<rhi::RHI> rhi;
+    std::unique_ptr<core::RenderCache> render_cache;
+    std::shared_ptr<core::RenderGraph> graph;
 
-bool Renderer::init_internel(VkSampleCountFlagBits sample_count) {
-    std::shared_ptr<core::Device> device = _context->get_device();
+    core::CameraInfo camera_info;
+    ImplPassRegistry registry;
+    uint32_t sample_count{1};
+    uint32_t graph_width{0};
+    uint32_t graph_height{0};
+    uint32_t graph_generation{0};
+    uint32_t frame_id{0};
+    bool initialized{false};
 
-    std::shared_ptr<core::CommandPool> cmd_pool = _context->get_cmd_pool();
-    uint32_t swapchain_len = _context->get_swapchain()->len();
-    _render_pass = std::make_shared<core::RenderPass>(_context->get_device(), _context->get_swapchain(),
-                                                      true, false, sample_count);
-    // LOGD("_render_pass init success");
-    /*_graphic_pipeline = std::make_shared<core::BasePipeline>(_context->get_device(),
-                                                             _context->get_swapchain()->get_display_size(),
-                                                             _render_pass, _context->get_pipeline_layout());*/
-    VkExtent2D display_size = _context->get_swapchain()->get_display_size();
-    _pipeline_manager = std::make_shared<core::PipelineManager>(_context->get_device(),
-                                                                _render_pass,
-                                                                display_size);
-
-    for (uint32_t i = 0; i < swapchain_len; i++) {
-
-        std::shared_ptr<RenderFrame> frame = std::make_shared<RenderFrame>();
-        frame->set_cmd_buf(std::make_shared<core::CommandBuffer>(device, cmd_pool));
-        frame->set_display_view(_context->get_swapchain()->get_display_image_views()[i]);
-        frame->set_display_image(_context->get_swapchain()->get_display_images()[i]);
-        frame->set_framebuffer(_render_pass->get_framebuffers()[i]);
-        _frames.emplace_back(frame);
-    }
-
-    init_sync_res();
-
-    _viewport = VkViewport{};
-    _viewport.x = 0.0;
-    _viewport.y = 0.0;
-    _viewport.width = display_size.width;
-    _viewport.height = display_size.height;
-    _viewport.minDepth = 0.0f;
-    _viewport.maxDepth = 1.0f;
-    return true;
-}
-
-bool Renderer::init_sync_res() {
-    VkSemaphoreCreateInfo semapore_ci{};
-    semapore_ci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    CALL_VK(vkCreateSemaphore(_context->get_device()->get_device(), &semapore_ci, nullptr, &_vk_semaphore));
-
-    VkFenceCreateInfo fence_ci{};
-    fence_ci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    CALL_VK(vkCreateFence(_context->get_device()->get_device(), &fence_ci, nullptr, &_vk_fence));
-
-    return true;
-}
-
-void Renderer::set_viewport(int offset_x, int offset_y, uint16_t width, uint16_t height) {
-    _viewport.x = offset_x;
-    _viewport.y = offset_y;
-    _viewport.width = width;
-    _viewport.height = height;
-}
-
-bool Renderer::begin_frame() {
-    // LOGD("begin frame")
-    std::shared_ptr<core::Swapchain> swapchain = _context->get_swapchain();
-    VkDevice vk_device = _context->get_device()->get_device();
-    auto ret = vkAcquireNextImageKHR(vk_device, swapchain->get(),
-                                  UINT64_MAX, _vk_semaphore, VK_NULL_HANDLE, &_active_frame);
-    if (ret != VK_SUCCESS) {
-        return false;
-    }
-
-    CALL_VK(vkResetFences(vk_device, 1, &_vk_fence));
-
-    auto frame = _frames[_active_frame];
-
-    std::shared_ptr<core::CommandBuffer> current_cmd_buf = frame->get_cmd_buf();
-    current_cmd_buf->begin();
-    /*frame->get_display_image()->set_layout(current_cmd_buf->get(), VK_IMAGE_LAYOUT_UNDEFINED,
-                                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                           VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-    */
-
-    std::vector<VkClearValue> clear_vals{
-                {
-                        .color = {
-                                .float32 = {1.0f, 1.0f, 1.0f, 1.0f}
-                        }},
-                {
-                        .depthStencil = {1.0f, 0}
-                },
-                {
-                        .color = {
-                                .float32 = {0.0f, 1.0f, 1.0f, 1.0f}
-                        }}};
-    _render_pass->begin(current_cmd_buf, frame->get_framebuffer(), clear_vals);
-    // _graphic_pipeline->bind(current_cmd_buf);
-    return true;
-}
-
-void Renderer::end_frame() {
-    // LOGD("end frame")
-    auto cmd_buf = _frames[_active_frame]->get_cmd_buf();
-    _render_pass->end(cmd_buf);
-    cmd_buf->end();
-
-    VkPipelineStageFlags wait_stage_mask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkCommandBuffer vk_cmd_buf = _frames[_active_frame]->get_cmd_buf()->get();
-    VkSubmitInfo submit_info{
-            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            .pNext = nullptr,
-            .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &_vk_semaphore,
-            .pWaitDstStageMask = &wait_stage_mask,
-            .commandBufferCount = 1,
-            .pCommandBuffers = &vk_cmd_buf,
-            .signalSemaphoreCount = 0,
-            .pSignalSemaphores = nullptr,
-    };
-
-    VkQueue vk_queue = _context->get_queue()->get();
-    VkDevice vk_device = _context->get_device()->get_device();
-    CALL_VK(vkQueueSubmit(vk_queue, 1, &submit_info, _vk_fence));
-    VkResult ret = vkWaitForFences(vk_device, 1, &_vk_fence, VK_TRUE, 100000000);
-    if (ret != VK_SUCCESS) {
-        return;
-    }
-
-    VkSwapchainKHR vk_swapchain = _context->get_swapchain()->get();
-
-    VkPresentInfoKHR present_info{};
-    present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    present_info.pNext = nullptr;
-    present_info.waitSemaphoreCount = 0;
-    present_info.pWaitSemaphores = nullptr;
-    present_info.swapchainCount = 1;
-    present_info.pSwapchains = &vk_swapchain;
-    present_info.pImageIndices = &_active_frame;
-    present_info.pResults = &ret;
-
-    vkQueuePresentKHR(vk_queue, &present_info);
-}
-
-void Renderer::render_scene(std::shared_ptr<sg::Scene> scene) {
-
-    scene->update();
-
-    scene->upload(_context->get_device());
-
-
-
-    std::shared_ptr<sg::PerspectiveCamera> camera = std::dynamic_pointer_cast<sg::PerspectiveCamera>(scene->get_active_camera());
-    // VkExtent2D display_size = _viewport.;
-    camera->set_aspect_ratio(_viewport.width / (float)_viewport.height);
-
-    scene->pre_frame();
-    if (!begin_frame()) {
-        return;
-    }
-
-    scene->update_light();
-    core::LightInfo light_info = scene->get_light_info();
-
-    auto renderable_nodes = scene->get_renderable_nodes();
-    auto d_buffers = scene->get_light_manager()->get_directional_light_buffers();
-    auto s_buffer = scene->get_light_manager()->get_spot_light_buffer();
-    auto p_buffer = scene->get_light_manager()->get_point_light_buffer();
-    auto l_buffer = scene->get_light_manager()->get_light_vertex_buffer();
-    
-    std::vector<std::shared_ptr<sg::Node>> opaque_nodes;
-    std::vector<std::shared_ptr<sg::Node>> transparent_nodes;
-
-    for (auto node : renderable_nodes) {
-        if (node->is_transparent()) {
-            transparent_nodes.emplace_back(node);
+    std::shared_ptr<core::LightRenderer> get_light_render() {
+        auto it = registry.renderers.find("light_render");
+        if (it == registry.renderers.end() || it->second.empty()) {
+            return nullptr;
         }
-        else {
-            opaque_nodes.emplace_back(node);
+        return std::dynamic_pointer_cast<core::LightRenderer>(it->second[0]);
+    }
+
+    void clear_graph() {
+        registry.renderers.clear();
+        if (graph) {
+            graph->reset();
+            graph.reset();
         }
     }
 
-    auto render_nodes = [&](const std::vector<std::shared_ptr<sg::Node>>& input_nodes) {
-        uint32_t input_size = input_nodes.size();
-
-        for (uint32_t i = 0; i < input_size; i++) {
-            auto node = input_nodes[i];
-            std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-            core::LightInfo node_light_info = material->get_ability().enable_light ? light_info : core::LightInfo();
-            _current_graphic_pipeline = _pipeline_manager->get_pipeline(node_light_info, material,
-                                                                        node->get_mesh()->get_vtx_attrs());
-
-            if (!_current_graphic_pipeline) {
-                LOGD("_current_graphic_pipeline is null ptr");
-            }
-
-            core::UniformBufferObject ubo(node->get_component<sg::Transform>()->get_world_matrix(),
-                                        camera->get_view(), camera->get_projection(), 
-                                        glm::vec4(node->get_visibility(), 0.0, 0.0, 0.0));
-
-            node->get_ubo_buffer()->update((const uint8_t*) &ubo, sizeof(core::UniformBufferObject), 0, false);
-            std::shared_ptr<core::DescriptorSet> desc_set = input_nodes[i]->get_desc_set(_current_graphic_pipeline);
-            desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{node->get_ubo_buffer()});
-            // std::shared_ptr<sg::Material> mat = node->get_component<sg::Material>();
-            std::shared_ptr<sg::Texture> tex_diffuse = material->get_tex(sg::TEXTURE_TYPE_DIFFUSE);
-            if (tex_diffuse) {
-                desc_set->update_desc_set_texture(tex_diffuse, 10);
-            }
-
-            if (node_light_info.directional_light_count && material->get_light_enabled()) {
-                desc_set->update_desc_set_buffer(d_buffers, node_light_info.directional_light_count);
-            }
-
-            if (node_light_info.spot_light_count && material->get_light_enabled()) {
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{s_buffer}, node_light_info.spot_light_count);
-            }
-
-            if (node_light_info.point_light_count && material->get_light_enabled()) {
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{p_buffer}, node_light_info.point_light_count);
-            }
-
-            if ((material->get_specular_enabled() || node_light_info.spot_light_count || node_light_info.point_light_count) &&
-                    material->get_light_enabled())
-            {
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{l_buffer});
-            }
-
-            auto skin = node->get_component<sg::Skin>();
-            if (material->get_skin_enabled() && skin) {
-                auto palette_matrices_buf = skin->get_palette_matrices_buf();
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{palette_matrices_buf}, 1);
-            }
-
-            if (material->get_light_enabled())
-            {
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{l_buffer});
-            }
-
-            auto pbr_buf = material->get_pbr_params_buf();
-            if (pbr_buf) {
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>({pbr_buf}), 1);
-            }
-
-            if (material->get_environment_enabled() &&
-                light_info.environment_light_count &&
-                material->get_light_enabled()) {
-                desc_set->update_desc_set_texture(scene->get_light_manager()->get_prefiltered_tex(), 15);
-                desc_set->update_desc_set_texture(scene->get_light_manager()->get_dfg_tex(), 16);
-                auto sh_buf = scene->get_light_manager()->get_sh_buf();
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{sh_buf});
-            }
+    void reset_for_rebuild() {
+        registry.renderers.clear();
+        if (graph) {
+            graph->reset();
+            graph.reset();
         }
-
-        for (uint32_t i = 0; i < input_size; i++) {
-            auto node = input_nodes[i];
-            if (!node->is_visible()) {
-                continue;
-            }
-
-            std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-            core::LightInfo node_light_info = material->get_ability().enable_light ? light_info : core::LightInfo();
-            _current_graphic_pipeline = _pipeline_manager->get_pipeline(node_light_info, material,
-                                                                        node->get_mesh()->get_vtx_attrs());
-
-
-            auto cmd_buf = _frames[_active_frame]->get_cmd_buf();
-            _current_graphic_pipeline->bind(cmd_buf);
-            input_nodes[i]->get_desc_set(_current_graphic_pipeline)->bind(cmd_buf, _current_graphic_pipeline->get_pipeline_layout());
-            std::shared_ptr<sg::Mesh> mesh = node->get_mesh();
-            // LOGD("render mesh")
-            render_mesh(mesh);
+        if (render_cache) {
+            render_cache->reset();
         }
-    };
-
-    render_nodes(opaque_nodes);
-    for (auto node : transparent_nodes) {
-        auto mat = node->get_component<sg::Material>();
-        if (!mat) {
-            continue;
-        }
-        mat->set_cull_mode(1);
-    }
-    render_nodes(transparent_nodes);
-    for (auto node : transparent_nodes) {
-        auto mat = node->get_component<sg::Material>();
-        if (!mat) {
-            continue;
-        }
-        mat->set_cull_mode(2);
-    }
-    render_nodes(transparent_nodes);
-    for (auto node : transparent_nodes) {
-        auto mat = node->get_component<sg::Material>();
-        if (!mat) {
-            continue;
-        }
-        mat->set_cull_mode(0);
-    }
-    end_frame();
-}
-
-void Renderer::render_mesh(std::shared_ptr<sg::Mesh> mesh) {
-    auto frame = _frames[_active_frame];
-    auto cmd_buf = frame->get_cmd_buf();
-
-    std::vector<std::shared_ptr<core::Buffer>> vtx_buffers = mesh->get_vtx_buffers();
-    VkDeviceSize offset = 0;
-    for (uint32_t i = 0; i < vtx_buffers.size(); i++) {
-        VkBuffer vk_buf = vtx_buffers[i]->get();
-        vkCmdBindVertexBuffers(cmd_buf->get(), i, 1, &vk_buf, &offset);
+        graph_width = 0;
+        graph_height = 0;
     }
 
-    auto index_buffer = mesh->get_index_buffer()->get();
-    // vkCmdBindIndexBuffer(cmd_buf->get(), index_buffer, 0, VK_INDEX_TYPE_UINT32);
-    vkCmdBindIndexBuffer(cmd_buf->get(), index_buffer, 0, VK_INDEX_TYPE_UINT16);
+    void add_main_pass(rhi::SampleCount samples) {
+        auto main_pass = graph->add_pass("main_pass", false);
+        core::FgRenderpassSetupData setup;
+        setup.renderer_interface = std::make_shared<core::LightRenderer>();
+        setup.renderer_interface->set_aa_option(core::AA_OPTION_TAA);
+        setup.renderer_interface->set_camera_info(&camera_info);
+        main_pass->set_setup_data(setup);
+        registry.renderers["light_render"] = {setup.renderer_interface};
 
-    vkCmdDrawIndexed(cmd_buf->get(), mesh->get_indice_count(), 1, 0, 0, 0);
-    // vkCmdDrawIndexed(cmd_buf->get(), 3, 1, 0, 0, 0);
-}
+        const rhi::SwapchainInfo swapchain_info = rhi->get_swapchain_info();
+
+        rhi::AttachmentInfo color_output_info{};
+        color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
+        color_output_info.depth = 1;
+        color_output_info.width = swapchain_info.width;
+        color_output_info.height = swapchain_info.height;
+        color_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+        if (samples != rhi::SampleCount::SC_COUNT_1) {
+            color_output_info.img_usage |= rhi::TextureCreateFlagBit::Memoryless;
+        }
+        color_output_info.layer = 0;
+        color_output_info.level = 0;
+        color_output_info.samples = samples;
+        color_output_info.color_clear_val = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+        color_output_info.is_reused = false;
+        color_output_info.img_name = "main_pass_color_output_img";
+
+        std::string pass_name = "main_pass_color_output";
+        if (samples != rhi::SampleCount::SC_COUNT_1) {
+            pass_name = "tmp_main_pass_color_output";
+        } else {
+            color_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+        }
+        main_pass->add_color_output(pass_name, color_output_info);
+
+        rhi::AttachmentInfo velocity_output_info{};
+        velocity_output_info.fmt = rhi::ColorFormat::R16G16_SFLOAT;
+        velocity_output_info.depth = 1;
+        velocity_output_info.width = swapchain_info.width;
+        velocity_output_info.height = swapchain_info.height;
+        velocity_output_info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+        velocity_output_info.layer = 0;
+        velocity_output_info.level = 0;
+        velocity_output_info.samples = samples;
+        velocity_output_info.color_clear_val = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
+        velocity_output_info.is_reused = false;
+        velocity_output_info.img_name = "main_pass_velocity_output_img";
+        velocity_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+        main_pass->add_color_output("main_pass_velocity_output", velocity_output_info);
+
+        if (samples != rhi::SampleCount::SC_COUNT_1) {
+            auto resolved_output_info = color_output_info;
+            resolved_output_info.samples = rhi::SampleCount::SC_COUNT_1;
+            resolved_output_info.color_clear_val = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+            resolved_output_info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+            resolved_output_info.img_name = "main_pass_resloved_output_img";
+            main_pass->add_reslove_output("main_pass_color_output", resolved_output_info);
+        }
+
+        auto depth_stencil_info = color_output_info;
+        depth_stencil_info.fmt = rhi::ColorFormat::D32_SFLOAT;
+        depth_stencil_info.img_usage = rhi::TextureCreateFlagBit::DepthStencilTargetable | 0;
+        depth_stencil_info.depth_clear_val = 1.0f;
+        depth_stencil_info.stencil_clear_val = 0;
+        depth_stencil_info.store_op = rhi::AttachmentStoreOp::ASO_DONT_CARE;
+        depth_stencil_info.img_name = "main_pass_depth_stencil_output_img";
+        depth_stencil_info.is_reused = false;
+        main_pass->add_depth_stencil_output("main_pass_depth_stencil_output",
+                                            depth_stencil_info);
+    }
+
+    void add_bloom_pass() {
+        constexpr uint8_t level = 4;
+        const rhi::SwapchainInfo swapchain_info = rhi->get_swapchain_info();
+        const uint16_t width = static_cast<uint16_t>(swapchain_info.width / 2);
+        const uint16_t height = static_cast<uint16_t>(swapchain_info.height / 2);
+        std::stringstream ss;
+
+        for (uint8_t i = 0; i < level; i++) {
+            ss.str("");
+            ss << "bloom_down_sample_" << static_cast<int>(i);
+            auto pass = graph->add_pass(ss.str());
+            core::FgRenderpassSetupData setup;
+            auto renderer = std::make_shared<core::BloomDownSampleRenderer>();
+            core::BloomDownSampleRenderer::Parameters params{};
+            params.level = i;
+            params.inv_highlight = 0.05f;
+            params.threshold = 1.0f;
+            renderer->set_parameters(params);
+            setup.renderer_interface = renderer;
+            pass->set_setup_data(setup);
+
+            rhi::AttachmentInfo info{};
+            info.fmt = rhi::ColorFormat::B10G11R11_UFLOAT_PACK32;
+            info.depth = 1;
+            info.width = width >> i;
+            info.height = height >> i;
+            info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+            info.layer = 0;
+            info.level = 0;
+            info.samples = rhi::SampleCount::SC_COUNT_1;
+            info.color_clear_val = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+            info.img_name = "bloom_downsample_pass_color_output_img" + std::to_string(i);
+            ss.str("");
+            ss << "bloom_downsample_pass_color_output" << std::to_string(i);
+            pass->add_color_output(ss.str(), info);
+
+            std::string sample_name;
+            if (i == 0) {
+                sample_name = "main_pass_color_output";
+            } else {
+                ss.str("");
+                ss << "bloom_downsample_pass_color_output" << std::to_string(i - 1);
+                sample_name = ss.str();
+            }
+            pass->add_texture_sample(sample_name);
+        }
+
+        for (uint8_t i = 0; i < level; i++) {
+            ss.str("");
+            ss << "bloom_up_sample_" << static_cast<int>(i);
+            auto pass = graph->add_pass(ss.str());
+            core::FgRenderpassSetupData setup;
+            auto renderer = std::make_shared<core::BloomUpSampleRenderer>();
+            core::BloomUpSampleRenderer::Parameters params{};
+            params.level = (level - i - 1);
+            params.resolution[2] = (1.0f / (width >> (level - i - 1)));
+            params.resolution[3] = (1.0f / (height >> (level - i - 1)));
+            renderer->set_parameters(params);
+            setup.renderer_interface = renderer;
+            pass->set_setup_data(setup);
+
+            rhi::AttachmentInfo info{};
+            info.fmt = rhi::ColorFormat::B10G11R11_UFLOAT_PACK32;
+            info.depth = 1;
+            info.width = width >> (level - i - 1);
+            info.height = height >> (level - i - 1);
+            info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+            info.layer = 0;
+            info.level = 0;
+            info.samples = rhi::SampleCount::SC_COUNT_1;
+            info.color_clear_val = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+            info.img_name = "bloom_upsample_pass_color_output_img" + std::to_string(i);
+            ss.str("");
+            ss << "bloom_upsample_pass_color_output" << std::to_string(i);
+            pass->add_color_output(ss.str(), info);
+
+            std::string sample_name;
+            if (i == 0) {
+                sample_name = "bloom_downsample_pass_color_output3";
+            } else {
+                ss.str("");
+                ss << "bloom_upsample_pass_color_output" << std::to_string(i - 1);
+                sample_name = ss.str();
+            }
+            pass->add_texture_sample(sample_name);
+        }
+    }
+
+    void add_color_grading_pass() {
+        auto pass = graph->add_pass("color_grading_pass", false);
+        core::FgRenderpassSetupData setup;
+        auto renderer = std::make_shared<core::ColorGradingRenderer>();
+        renderer->set_color_grading_path("shaders/color_grading.bin");
+        setup.renderer_interface = renderer;
+        pass->set_setup_data(setup);
+
+        const rhi::SwapchainInfo swapchain_info = rhi->get_swapchain_info();
+        rhi::AttachmentInfo info{};
+        info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
+        info.depth = 1;
+        info.width = swapchain_info.width;
+        info.height = swapchain_info.height;
+        info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+        info.layer = 0;
+        info.level = 0;
+        info.samples = rhi::SampleCount::SC_COUNT_1;
+        info.color_clear_val = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+        info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+        info.img_name = "color_grading_output_img";
+        pass->add_color_output("color_grading_pass_output", info);
+
+        pass->add_texture_sample("main_pass_color_output");
+        pass->add_texture_sample("bloom_upsample_pass_color_output3");
+    }
+
+    void add_output_pass() {
+        auto pass = graph->add_pass("output_pass", true);
+        core::FgRenderpassSetupData setup;
+        setup.renderer_interface = std::make_shared<core::QuadRenderer>();
+        pass->set_setup_data(setup);
+        pass->add_texture_sample("color_grading_pass_output");
+
+        const rhi::SwapchainInfo swapchain_info = rhi->get_swapchain_info();
+        rhi::AttachmentInfo info{};
+        info.fmt = (swapchain_info.format == rhi::ColorFormat::B8G8R8A8_SRGB)
+            ? rhi::ColorFormat::B8G8R8A8_SRGB
+            : rhi::ColorFormat::R8G8B8A8_SRGB;
+        info.depth = 1;
+        info.width = swapchain_info.width;
+        info.height = swapchain_info.height;
+        info.img_usage = rhi::TextureCreateFlagBit::RenderTargetable | 0;
+        info.layer = 0;
+        info.level = 0;
+        info.samples = rhi::SampleCount::SC_COUNT_1;
+        info.color_clear_val = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+        info.store_op = rhi::AttachmentStoreOp::ASO_STORE;
+        info.img_name = "output_pass_color_output_img";
+        pass->add_color_output("output_pass_color_output", info);
+    }
+
+    bool rebuild_graph(uint32_t width, uint32_t height) {
+        if (!rhi || width == 0 || height == 0) {
+            return false;
+        }
+        rhi->wait_idle();
+        reset_for_rebuild();
+        graph = std::make_shared<core::RenderGraph>(*rhi);
+        if (!render_cache) {
+            render_cache = std::make_unique<core::RenderCache>(*rhi);
+        }
+        camera_info = core::CameraInfo{};
+
+        add_main_pass(static_cast<rhi::SampleCount>(sample_count));
+        add_bloom_pass();
+        add_color_grading_pass();
+        add_output_pass();
+
+        graph->bake();
+        if (!graph->compiled()) {
+            clear_graph();
+            return false;
+        }
+        graph_width = width;
+        graph_height = height;
+        graph_generation = rhi->swapchain_generation();
+        return true;
+    }
+
+    void prepare_taa(sg::Scene& scene) {
+        auto camera = scene.get_active_camera();
+        if (!camera) {
+            return;
+        }
+        camera_info.proj_mat = camera->get_projection();
+        camera_info.view_mat = camera->get_view();
+
+        auto taa = std::dynamic_pointer_cast<core::TaaRenderer>(
+            [&]() -> std::shared_ptr<core::RendererInterface> {
+                auto it = registry.renderers.find("taa_render");
+                if (it == registry.renderers.end() || it->second.empty()) {
+                    return nullptr;
+                }
+                return it->second[0];
+            }());
+        if (!taa) {
+            return;
+        }
+
+        glm::vec2 jitter = core::TaaRenderer::halton(frame_id) - glm::vec2(0.5f);
+        glm::vec2 size = 2.0f / glm::vec2(graph_width, graph_height);
+        jitter *= size;
+        camera_info.proj_mat[2].x -= jitter.x;
+        camera_info.proj_mat[2].y -= jitter.y;
+        taa->set_jitter(jitter);
+    }
+};
+
+Renderer::Renderer() : _impl(std::make_unique<Impl>()) {}
 
 Renderer::~Renderer() {
-    auto device = _context->get_device()->get_device();
-    vkDeviceWaitIdle(device);
-    vkDestroySemaphore(device, _vk_semaphore, nullptr);
-    vkDestroyFence(device, _vk_fence, nullptr);
-
-    _current_graphic_pipeline = nullptr;
-    _pipeline_manager = nullptr;
-
-    _targets.clear();
-    _frames.clear();
-    _render_pass = nullptr;
-    _context = nullptr;
+    shutdown();
 }
 
+bool Renderer::init(const NativeWindowHandle& window, const RendererConfig& config) {
+    if (_impl->initialized) {
+        shutdown();
+    }
+    _impl->sample_count = static_cast<uint32_t>(config.samples);
+    _impl->frame_id = 0;
 
+    _impl->rhi = rhi::create_rhi();
+    if (!_impl->rhi) {
+        return false;
+    }
+    _impl->rhi->init(window.window);
+    _impl->render_cache = std::make_unique<core::RenderCache>(*_impl->rhi);
+
+    const auto swapchain_info = _impl->rhi->get_swapchain_info();
+    if (swapchain_info.width > 0 && swapchain_info.height > 0) {
+        if (!_impl->rebuild_graph(swapchain_info.width, swapchain_info.height)) {
+            shutdown();
+            return false;
+        }
+    }
+    _impl->initialized = true;
+    return true;
+}
+
+void Renderer::shutdown() {
+    if (!_impl || !_impl->initialized) {
+        if (_impl && (_impl->rhi || _impl->graph || _impl->render_cache)) {
+            if (_impl->rhi) {
+                _impl->rhi->wait_idle();
+            }
+            _impl->clear_graph();
+            _impl->render_cache.reset();
+            _impl->rhi.reset();
+        }
+        return;
+    }
+    if (_impl->rhi) {
+        _impl->rhi->wait_idle();
+    }
+    _impl->clear_graph();
+    _impl->render_cache.reset();
+    _impl->rhi.reset();
+    _impl->initialized = false;
+}
+
+FrameResult Renderer::render(engine::View& view) {
+    if (!_impl || !_impl->initialized || !_impl->rhi) {
+        return FrameResult::Failed;
+    }
+    auto scene = view.get_scene();
+    if (!scene) {
+        return FrameResult::Failed;
+    }
+
+    // Swapchain recreation must happen after graph/renderer resources holding
+    // views of the old swapchain images have been released.
+    if (_impl->rhi->swapchain_needs_recreate()) {
+        if (_impl->graph) {
+            _impl->rhi->wait_idle();
+            _impl->clear_graph();
+        }
+        // begin_frame performs the actual recreate and returns false so the next
+        // call can rebuild extent-dependent resources for the new swapchain.
+        _impl->rhi->begin_frame();
+        return FrameResult::Skipped;
+    }
+
+    const auto swapchain_info = _impl->rhi->get_swapchain_info();
+    if (swapchain_info.width == 0 || swapchain_info.height == 0) {
+        return FrameResult::Skipped;
+    }
+
+    if (!_impl->graph ||
+        _impl->graph_width != swapchain_info.width ||
+        _impl->graph_height != swapchain_info.height ||
+        _impl->graph_generation != _impl->rhi->swapchain_generation()) {
+        if (!_impl->rebuild_graph(swapchain_info.width, swapchain_info.height)) {
+            return FrameResult::Failed;
+        }
+    }
+
+    scene->update();
+    scene->pre_frame();
+
+    auto camera = std::dynamic_pointer_cast<sg::PerspectiveCamera>(scene->get_active_camera());
+    if (!camera) {
+        return FrameResult::Skipped;
+    }
+
+    const auto& viewport = view.get_viewport();
+    const float aspect = (viewport.width > 0 && viewport.height > 0)
+        ? static_cast<float>(viewport.width) / static_cast<float>(viewport.height)
+        : static_cast<float>(swapchain_info.width) / static_cast<float>(swapchain_info.height);
+    camera->set_aspect_ratio(aspect);
+    _impl->prepare_taa(*scene);
+
+    if (!_impl->rhi->begin_frame()) {
+        // A swapchain rebuild may have happened in begin_frame; the next render
+        // call will observe the new generation/extent and rebuild graph resources.
+        return FrameResult::Skipped;
+    }
+
+    _impl->render_cache->upload_scene(*scene);
+    _impl->render_cache->update_scene(*scene);
+    _impl->graph->execute(*scene, *_impl->render_cache);
+
+    _impl->rhi->end_frame();
+    _impl->rhi->present();
+    ++_impl->frame_id;
+    return FrameResult::Ok;
+}
+
+void Renderer::request_resize(uint32_t width, uint32_t height) {
+    if (_impl && _impl->rhi) {
+        _impl->rhi->request_swapchain_resize(width, height);
+    }
+}
+
+void Renderer::wait_idle() {
+    if (_impl && _impl->rhi) {
+        _impl->rhi->wait_idle();
+    }
+}
+
+rhi::RHI* Renderer::get_rhi() const {
+    return _impl ? _impl->rhi.get() : nullptr;
+}
+
+rhi::SwapchainInfo Renderer::get_swapchain_info() const {
+    if (!_impl || !_impl->rhi) {
+        return {};
+    }
+    return _impl->rhi->get_swapchain_info();
+}
