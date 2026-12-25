@@ -4,6 +4,7 @@
 #include <rhi/rhi_definitions.h>
 #include <memory>
 #include <string>
+namespace zr { namespace platform { struct PlatformContext; } }
 namespace rhi
 {
     using BufferRef = std::shared_ptr<Buffer>;
@@ -30,7 +31,10 @@ namespace rhi
         RHI() = default;
         virtual ~RHI() = default;
 
-        virtual void init(const void* window) = 0;
+        virtual void init(const zr::platform::PlatformContext& context) = 0;
+        /// Source-compatibility bootstrap for existing callers that pass a
+        /// raw native window pointer (GLFWwindow* / ANativeWindow*).
+        void init(const void* window);
         virtual void destroy() = 0;
 
         virtual bool begin_frame() = 0;

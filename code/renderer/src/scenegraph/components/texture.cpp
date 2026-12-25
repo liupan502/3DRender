@@ -7,6 +7,7 @@
 
 #include <scenegraph/components/texture.h>
 #include <utils/file_helper.h>
+#include <platform/virtual_file_system.h>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +19,11 @@ using namespace zr;
 
 namespace {
 uint64_t next_texture_object_id = 1;
+
+bool load_texture_content(const std::string& path, std::string& out) {
+    auto vfs = zr::utils::FileHelper::vfs();
+    return vfs && vfs->try_load_content(path, out);
+}
 }
 
 Texture::Texture() : _object_id(next_texture_object_id++) {}
@@ -44,7 +50,7 @@ void Texture::add_content(const std::string& path, uint16_t width, uint16_t heig
     TextureContent tc;
     tc.mipmap_level_count = mipmap_level_count;
     std::string content;
-    if (!utils::FileHelper::try_load_content(path, content) || content.empty()) {
+    if (!load_texture_content(path, content) || content.empty()) {
         _valid = false;
         _tex_contents.emplace_back(tc);
         return;
@@ -113,7 +119,7 @@ bool Texture::add_content_from_memory(const unsigned char* data, size_t data_len
 
 void Texture::add_content(const std::string& path, rhi::TextureType st, uint8_t mipmap_level_count, rhi::ColorFormat fmt) {
     std::string content;
-    if (!utils::FileHelper::try_load_content(path, content)) {
+    if (!load_texture_content(path, content)) {
         std::cerr << "failed to load texture: " << path << std::endl;
         _valid = false;
         _tex_contents.emplace_back(TextureContent{});
@@ -128,7 +134,7 @@ void Texture::add_content(const std::vector<std::string> &mipmap_img_paths, rhi:
     tc.mipmap_level_count = mipmap_img_paths.size();
     for (uint16_t i = 0; i < mipmap_img_paths.size(); i++) {
         std::string content;
-        if (!utils::FileHelper::try_load_content(mipmap_img_paths[i], content)) {
+        if (!load_texture_content(mipmap_img_paths[i], content)) {
             _valid = false;
             _tex_contents.emplace_back(tc);
             return;
@@ -165,7 +171,7 @@ void Texture::add_hdr_content(const std::string& path, rhi::ColorFormat pixel_fm
     TextureContent tc;
     tc.mipmap_level_count = mipmap_level_count;
     std::string content;
-    if (!utils::FileHelper::try_load_content(path, content)) {
+    if (!load_texture_content(path, content)) {
         _valid = false;
         _tex_contents.emplace_back(tc);
         return;

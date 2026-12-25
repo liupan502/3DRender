@@ -1,7 +1,7 @@
 #include <render_context.h>
+#include <platform/platform.h>
 #include <core/instance.h>
 #include <core/physical_device.h>
-#include <vulkan/vulkan_android.h>
 #include <core/vk_common.h>
 #include <core/command_pool.h>
 #include <core/command_buffer.h>
@@ -12,24 +12,41 @@
 #include <utils/log.h>
 using namespace zr;
 
-#ifdef PLATFORM_ANDROID
-bool RenderContext::init(AAssetManager* asset_mgr, ANativeWindow* window, VkFormat swapchain_fmt) {
+bool RenderContext::init(const platform::PlatformContext& context) {
+    if (!context.valid()) {
+        LOGE("invalid platform context");
+        return false;
+    }
+    const VkFormat swapchain_fmt = platform::default_swapchain_format(context);
     std::unordered_map<const char*, bool> required_extensions;
-    required_extensions.insert(std::make_pair("VK_KHR_surface", true));
-    required_extensions.insert(std::make_pair("VK_KHR_android_surface", true));
-    _instance = std::make_shared<core::Instance>("zr_engine", required_extensions);
-    // core::Instance::androidAppCtx = app;
+    for (const char* extension : platform::required_instance_extensions(context)) {
+        if (extension) {
+            required_extensions.insert(std::make_pair(extension, true));
+        }
+    }
 
-    VkSurfaceKHR vk_surface;
-    // create surface
-    VkAndroidSurfaceCreateInfoKHR surface_create_info{
-            .sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
-            .pNext = nullptr,
-            .flags = 0,
-            .window = window
-    };
-    CALL_VK(vkCreateAndroidSurfaceKHR(_instance->get(), &surface_create_info, nullptr, &vk_surface));
-    LOGD("vkCreateAndroidSurfaceKHR success")
+    std::vector<const char*> required_validation_layers;
+    if (!platform::is_android_platform(context)) {
+        required_extensions.insert(std::make_pair(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, true));
+        // enable validation
+        required_validation_layers = {"VK_LAYER_KHRONOS_validation"};
+    }
+
+    _instance = std::make_shared<core::Instance>("zr_engine", required_extensions,
+                                                 required_validation_layers);
+
+    if (!required_validation_layers.empty()) {
+        setup_debug_messenger();
+    }
+
+    VkSurfaceKHR vk_surface = VK_NULL_HANDLE;
+    std::string surface_error;
+    if (!platform::create_vulkan_surface(_instance->get(), *context.surface,
+                                         vk_surface, &surface_error)) {
+        LOGE("failed to create Vulkan surface: %s", surface_error.c_str());
+        return false;
+    }
+    LOGD("Vulkan surface created")
     _instance->set_surface(vk_surface);
     _physical_device = _instance->get_suitable_gpu();
     LOGD("get_suitable_gpu success")
@@ -47,56 +64,6 @@ bool RenderContext::init(AAssetManager* asset_mgr, ANativeWindow* window, VkForm
 
     return true;
 }
-
-#elif  PLATFORM_GLFW
-bool RenderContext::init(GLFWwindow* window, VkFormat swapchain_fmt) {
-    std::unordered_map<const char*, bool> required_extensions;
-
-    const char** glfwExtensions;
-    uint32_t glfwExtensionCount = 0;
-    glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
-
-    // std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
-    for (uint32_t i = 0; i < glfwExtensionCount; i++) {
-        required_extensions.insert(std::make_pair(glfwExtensions[i], true));
-    }
-    // required_extensions.insert(std::make_pair("VK_KHR_portability_enumeration",true));
-    // VK_KHR_portability_subset
-    // required_extensions.insert(std::make_pair("VK_KHR_portability_subset",true));
-
-
-
-    required_extensions.insert(std::make_pair(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, true));
-
-    // enable validation
-    std::vector<const char*> required_validation_layers = {"VK_LAYER_KHRONOS_validation"};
-
-    _instance = std::make_shared<core::Instance>("zr_engine", required_extensions, required_validation_layers);
-    // core::Instance::androidAppCtx = app;
-
-    setup_debug_messenger();
-
-    VkSurfaceKHR vk_surface;
-    CALL_VK(glfwCreateWindowSurface(_instance->get(), window, nullptr, &vk_surface));
-    LOGD("vkCreateAndroidSurfaceKHR success")
-    _instance->set_surface(vk_surface);
-    _physical_device = _instance->get_suitable_gpu();
-    LOGD("get_suitable_gpu success")
-    _physical_device->ensure_graphic_queue_family();
-    _device = _physical_device->create_device();
-    LOGD("create_device success")
-    _cmd_pool = std::make_shared<core::CommandPool>(_device);
-    LOGD("CommandPool success")
-    _device->set_cmd_pool(_cmd_pool);
-    _queue = _device->get_cmd_queue();
-
-    _swap_chain = std::make_shared<core::Swapchain>(_device, swapchain_fmt);
-    _swapchain_format = swapchain_fmt;
-    // LOGD("Swapchain success")
-
-    return true;
-}
-#endif
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity,
@@ -137,7 +104,7 @@ void RenderContext::setup_debug_messenger()
 
 RenderContext::~RenderContext() {
     flush_retired();
-    if (_debug_messenger != VK_NULL_HANDLE) {
+    if (_debug_messenger != VK_NULL_HANDLE && _instance) {
         auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)
             vkGetInstanceProcAddr(_instance->get(), "vkDestroyDebugUtilsMessengerEXT");
         if (func) func(_instance->get(), _debug_messenger, nullptr);
@@ -145,7 +112,9 @@ RenderContext::~RenderContext() {
     _swap_chain = nullptr;
 
     _queue = nullptr;
-    _device->set_cmd_pool(nullptr);
+    if (_device) {
+        _device->set_cmd_pool(nullptr);
+    }
 
     _cmd_pool = nullptr;
 

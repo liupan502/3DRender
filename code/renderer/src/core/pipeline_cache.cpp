@@ -4,6 +4,7 @@
 #include <scenegraph/components/material.h>
 #include <scenegraph/components/mesh.h>
 #include <utils/file_helper.h>
+#include <platform/virtual_file_system.h>
 #include <utils/log.h>
 #include <utils/shader_generator.h>
 
@@ -196,7 +197,8 @@ bool PipelineBlob::save(const std::string& path, const uint8_t* data,
     return true;
 }
 
-PipelineCache::PipelineCache(rhi::RHI* rhi) : _rhi(rhi) {}
+PipelineCache::PipelineCache(rhi::RHI* rhi, platform::VirtualFileSystem* vfs)
+    : _rhi(rhi), _vfs(vfs) {}
 
 std::shared_ptr<Pipeline> PipelineCache::get_or_create(
         const PipelineKey& key, const Factory& factory) {
@@ -253,7 +255,13 @@ std::shared_ptr<Pipeline> PipelineCache::get_or_create_material_pipeline(
     const std::string variant_key =
         zr::utils::ShaderGenerator::compute_variant_key(feature);
     std::string package_error;
-    auto package = MaterialPackage::load(shader_desc.shader_package, &package_error);
+    std::shared_ptr<const MaterialPackage> package;
+    if (_vfs) {
+        package = _vfs->material_package_cache().load(*_vfs, shader_desc.shader_package,
+                                                      &package_error);
+    } else {
+        package = MaterialPackage::load(shader_desc.shader_package, &package_error);
+    }
     if (!package) {
         LOGE("material package load failed: %s", package_error.c_str());
         return nullptr;
@@ -429,10 +437,18 @@ std::shared_ptr<Pipeline> PipelineCache::get_or_create_engine_pipeline(
         if (!layout) {
             return std::shared_ptr<Pipeline>();
         }
-        std::string vert_spirv =
-            utils::FileHelper().load_content(desc.vertex_spv_path.c_str());
-        std::string frag_spirv =
-            utils::FileHelper().load_content(desc.fragment_spv_path.c_str());
+        std::string vert_spirv;
+        std::string frag_spirv;
+        if (_vfs) {
+            vert_spirv = _vfs->load_content(desc.vertex_spv_path.c_str());
+            frag_spirv = _vfs->load_content(desc.fragment_spv_path.c_str());
+        } else {
+            auto vfs = utils::FileHelper::vfs();
+            vert_spirv = vfs ? vfs->load_content(desc.vertex_spv_path.c_str())
+                             : std::string();
+            frag_spirv = vfs ? vfs->load_content(desc.fragment_spv_path.c_str())
+                             : std::string();
+        }
         if (vert_spirv.empty() || frag_spirv.empty()) {
             LOGE("engine shader SPIR-V missing: %s / %s",
                  desc.vertex_spv_path.c_str(), desc.fragment_spv_path.c_str());

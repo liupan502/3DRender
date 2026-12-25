@@ -17,11 +17,7 @@
 #include <vector>
 #include <algorithm>
 
-#ifdef PLATFORM_ANDROID
-#include <android/native_window.h>
-#elif PLATFORM_GLFW
-#include <GLFW/glfw3.h>
-#endif
+#include <platform/platform.h>
 
 namespace rhi {
 
@@ -522,7 +518,7 @@ void VulkanRHI::transition_texture(TextureRef texture,
                        src_stage, dst_stage);
 }
 
-void VulkanRHI::init(const void* window)
+void VulkanRHI::init(const zr::platform::PlatformContext& context)
 {
     _context = std::make_shared<zr::RenderContext>();
     _destroyed = false;
@@ -533,15 +529,7 @@ void VulkanRHI::init(const void* window)
     _swapchain_generation = 1;
     _swapchain_textures.clear();
     _render_pass_cache.clear();
-#ifdef PLATFORM_ANDROID
-    ANativeWindow* native_window = static_cast<ANativeWindow*>(const_cast<void*>(window));
-    _context->init(nullptr, native_window, VK_FORMAT_R8G8B8A8_SRGB);
-#elif PLATFORM_GLFW
-    GLFWwindow* glfw_window = static_cast<GLFWwindow*>(const_cast<void*>(window));
-    _context->init(glfw_window, VK_FORMAT_B8G8R8A8_SRGB);
-#else
-    (void)window;
-#endif
+    _context->init(context);
     create_frame_sync();
     create_pipeline_cache();
     _upload_manager = std::make_unique<vulkan::VulkanUploadManager>(_context);

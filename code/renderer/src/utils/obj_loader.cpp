@@ -2,6 +2,8 @@
 // Created by zhida.ji1 on 2022/8/22.
 //
 #include <utils/obj_loader.h>
+#include <platform/virtual_file_system.h>
+#include <utils/file_helper.h>
 #include "tinyobj/tiny_obj_loader.h"
 #include <scenegraph/node.h>
 #include <memory>
@@ -35,8 +37,8 @@ std::shared_ptr<sg::Scene> ObjLoader::create_scene(const char* obj_dir, const ch
 }
 
 std::string ObjLoader::load_content(const char *file_path) {
-    std::string content = FileHelper().load_content(file_path);
-    return content;
+    auto vfs = FileHelper::vfs();
+    return vfs ? vfs->load_content(file_path) : std::string();
 }
 
 void ObjLoader::create_node(const tinyobj::ObjReader &reader, const tinyobj::shape_t &shape,

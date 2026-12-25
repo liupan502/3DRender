@@ -1,6 +1,7 @@
 #include <core/render_resource_registry.h>
 
 #include <core/buffer.h>
+#include <core/asset_manager.h>
 #include <core/descriptor.h>
 #include <core/pipeline.h>
 #include <scenegraph/light_manager.h>
@@ -138,6 +139,7 @@ struct RenderResourceRegistry::Impl {
     explicit Impl(rhi::RHI& rhi_in) : rhi(rhi_in) {}
 
     rhi::RHI& rhi;
+    AssetManager* asset_manager{nullptr};
     std::unordered_map<uint64_t, MeshState> meshes;
     std::unordered_map<uint64_t, TextureState> textures;
     std::unordered_map<uint64_t, NodeState> nodes;
@@ -399,6 +401,9 @@ struct RenderResourceRegistry::Impl {
     }
 
     void update_texture_state(uint64_t id, const sg::Texture& texture, bool external) {
+        if (asset_manager && texture.asset_id() != 0) {
+            asset_manager->ensure_ready(AssetHandle{texture.asset_id()});
+        }
         if (!texture.is_valid() || !texture.has_content()) {
             return;
         }
@@ -619,6 +624,12 @@ RenderResourceRegistry::~RenderResourceRegistry() {
     reset();
 }
 
+void RenderResourceRegistry::set_asset_manager(AssetManager* asset_manager) {
+    if (_impl) {
+        _impl->asset_manager = asset_manager;
+    }
+}
+
 void RenderResourceRegistry::reset() {
     if (!_impl) {
         return;
@@ -634,6 +645,9 @@ void RenderResourceRegistry::reset() {
 void RenderResourceRegistry::prepare(const RenderWorld& world) {
     if (!_impl) {
         return;
+    }
+    if (_impl->asset_manager) {
+        _impl->asset_manager->pump_uploads(_impl->rhi);
     }
     _impl->prune(world);
     for (const auto& snapshot : world.meshes) {

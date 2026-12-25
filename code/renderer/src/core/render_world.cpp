@@ -146,6 +146,7 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
         }
         TextureSnapshot snapshot;
         snapshot.id = texture->object_id();
+        snapshot.asset_id = texture->asset_id();
         snapshot.content_version = texture->content_version();
         snapshot.active_idx = texture->active_index();
         snapshot.texture = texture;

@@ -7,6 +7,7 @@
 #include <core/material_package.h>
 #include <string.h>
 #include <utils/file_helper.h>
+#include <platform/virtual_file_system.h>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -478,20 +479,8 @@ bool Material::save(const std::string &path)
     Json::Value mat = tojson();
     Json::StreamWriterBuilder writer;
     std::string jsonString = Json::writeString(writer, mat);
-    std::stringstream ss;
-    ss << utils::FileHelper().assert_base_dir << path ;
-    // std::cout << ss.str()<< std::endl;
-    std::ofstream outputFile(ss.str()); // 打开输出文件
-    if (outputFile.is_open())
-    {                             // 检查文件是否成功打开
-        outputFile << jsonString; // 将字符串写入文件
-        outputFile.close();       // 关闭文件
-        return true;
-    }
-    else
-    {
-        return false;
-    }
+    auto vfs = utils::FileHelper::vfs();
+    return vfs && vfs->write_file(path, jsonString);
 }
 
 Json::Value Material::tojson()
@@ -702,8 +691,11 @@ void Material::loadjson(Json::Value &json_mat,
 }
 bool Material::load(const std::string &path)
 {
-    std::cout << path << std::endl;
-    std::string content = utils::FileHelper().load_content(path.c_str());
+    auto vfs = utils::FileHelper::vfs();
+    if (!vfs) {
+        return false;
+    }
+    std::string content = vfs->load_content(path.c_str());
     Json::Value json_mat;
     Json::Reader jr;
     if (jr.parse(content, json_mat))

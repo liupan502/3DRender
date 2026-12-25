@@ -9,14 +9,10 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-#ifdef PLATFORM_ANDROID
-#include <android/asset_manager.h>
-#include <android/native_window.h>
-#elif PLATFORM_GLFW
-#include <GLFW/glfw3.h>
-#endif
-
 namespace zr{
+    namespace platform {
+        struct PlatformContext;
+    }
     namespace core {
         class Instance;
         class PhysicalDevice;
@@ -34,11 +30,7 @@ namespace zr{
     public:
         RenderContext() {};
         virtual ~RenderContext();
-#ifdef PLATFORM_ANDROID
-        bool init(AAssetManager* asset_mgr, ANativeWindow* window, VkFormat swapchain_fmt);
-#elif  PLATFORM_GLFW
-        bool init(GLFWwindow* window, VkFormat swapchain_fmt);
-#endif
+        bool init(const platform::PlatformContext& context);
         inline std::shared_ptr<core::Swapchain> get_swapchain() { return _swap_chain;};
         inline std::shared_ptr<core::CommandPool> get_cmd_pool() { return _cmd_pool;};
         inline std::shared_ptr<core::Device> get_device() { return _device;};

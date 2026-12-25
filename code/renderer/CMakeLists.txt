@@ -87,6 +87,11 @@ add_library(z_renderer
 
         src/core/render_world.cpp
         src/core/render_resource_registry.cpp
+        src/core/asset_manager.cpp
+
+        # platform
+        src/platform/platform.cpp
+        src/platform/virtual_file_system.cpp
 
         #utils
         src/utils/obj_loader.cpp

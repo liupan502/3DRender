@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -17,6 +18,9 @@
 #include <json/json.h>
 
 namespace zr {
+namespace platform {
+class VirtualFileSystem;
+}
 namespace core {
 
 /// Package used by the engine's built-in default materials.
@@ -112,17 +116,58 @@ private:
     uint32_t _blob_size{0};
 };
 
-/// Parses and caches compiled .zmat material packages.
+/// Scoped cache for parsed .zmat material packages. Owned by a
+/// VirtualFileSystem/AssetManager so cache lifetime is tied to the engine
+/// context instead of process-global static state.
+class MaterialPackageCache {
+public:
+    MaterialPackageCache() = default;
+    ~MaterialPackageCache() = default;
+
+    MaterialPackageCache(const MaterialPackageCache&) = delete;
+    MaterialPackageCache& operator=(const MaterialPackageCache&) = delete;
+
+    std::shared_ptr<const MaterialPackage> load(
+        const platform::VirtualFileSystem& vfs,
+        const std::string& path,
+        std::string* error = nullptr);
+    /// Drop any cached package and re-read from the VFS.
+    std::shared_ptr<const MaterialPackage> reload(
+        const platform::VirtualFileSystem& vfs,
+        const std::string& path,
+        std::string* error = nullptr);
+    void erase(const std::string& path);
+    void clear();
+    bool contains(const std::string& path) const;
+    size_t size() const;
+
+private:
+    mutable std::mutex _mutex;
+    std::unordered_map<std::string, std::shared_ptr<const MaterialPackage>> _packages;
+};
+
+/// Parses compiled .zmat material packages.
 ///
 /// The loader never asserts on missing files; load() returns nullptr when the
-/// file cannot be read or parsed. Successful loads are cached and shared for
-/// the lifetime of the process.
+/// file cannot be read or parsed. Cache ownership lives on the
+/// VirtualFileSystem/AssetManager; the two-argument static overload uses the
+/// active VFS compatibility context.
 class MaterialPackage {
 public:
-    /// Load (or fetch from cache) a .zmat package. `path` is relative to
-    /// FileHelper::assert_base_dir. When `error` is non-null it receives a
-    /// human readable reason on failure.
+    /// Load (or fetch from active VFS cache) a .zmat package. `path` is
+    /// resolved through the active Platform VFS. When `error` is non-null it
+    /// receives a human readable reason on failure.
     static std::shared_ptr<const MaterialPackage> load(
+        const std::string& path, std::string* error = nullptr);
+
+    /// Load (or fetch from the given VFS's scoped cache) a .zmat package.
+    static std::shared_ptr<const MaterialPackage> load(
+        const platform::VirtualFileSystem& vfs,
+        const std::string& path,
+        std::string* error = nullptr);
+
+    /// Explicitly re-read a package through the active VFS cache.
+    static std::shared_ptr<const MaterialPackage> reload(
         const std::string& path, std::string* error = nullptr);
 
     bool valid() const { return _valid; }
@@ -137,7 +182,10 @@ public:
     const MaterialShaderEntry* get_shader(const std::string& key) const;
 
 private:
+    friend class MaterialPackageCache;
     bool parse(std::string* error);
+    static std::shared_ptr<MaterialPackage> parse_package(
+        const std::string& path, const std::string& raw, std::string* error);
 
     std::string _path;
 

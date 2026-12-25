@@ -27,7 +27,7 @@ Java_com_zeekr_hmi3d_ApaAdaptor_init(JNIEnv *env, jobject thiz, jobject asset_ma
     if (!asset_manager || !native_window) {
         return false;
     }
-    zr::utils::FileHelper::asset_mgr = asset_manager;
+    zr::utils::FileHelper::set_asset_manager(asset_manager);
     if (apa_app) {
         delete apa_app;
     }

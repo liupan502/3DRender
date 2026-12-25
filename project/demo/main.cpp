@@ -5,7 +5,6 @@
 #include <renderer.h>
 #include <engine/view.h>
 #include <thread>
-#include <utils/file_helper.h>
 #include <scenegraph/scene.h>
 #include <scenegraph/node.h>
 #include <scenegraph/geometry/gltf_node.h>
@@ -306,12 +305,12 @@ void create_mipmap_node(std::shared_ptr<sg::Scene> scene) {
 void init_vulkan() {
 
     
-    zr::utils::FileHelper::set_assert_base_dir("C:/Users/ASUS/Documents/asserts/");
     multi_pass_render = std::make_shared<Renderer>();
     NativeWindowHandle window_handle{};
     window_handle.window = window;
     RendererConfig config{};
     config.samples = rhi::SampleCount::SC_COUNT_1;
+    config.asset_base_dir = "C:/Users/ASUS/Documents/asserts/";
     multi_pass_render->init(window_handle, config);
 
     scene = std::make_shared<sg::Scene>();

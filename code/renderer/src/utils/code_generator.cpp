@@ -4,6 +4,8 @@
 #include <string.h>
 #include "code_generator.h"
 #include <utils/file_helper.h>
+#include <platform/virtual_file_system.h>
+#include <utils/file_helper.h>
 using namespace zr::utils;
 
 void CodeGenerator::execute(std::stringstream &ss, const char *base_dir, const char *file_path,
@@ -26,7 +28,8 @@ void CodeGenerator::add_file(std::vector<std::string> &lines, const char *base_d
                              const char *file_path) {
     std::stringstream ss;
     ss << base_dir << file_path;
-    std::vector<std::string> fi_lines = FileHelper().get_lines_from_file(ss.str().c_str());
+    auto vfs = FileHelper::vfs();
+    std::vector<std::string> fi_lines = vfs ? vfs->get_lines_from_file(ss.str().c_str()) : std::vector<std::string>{};
     for (uint32_t i = 0; i < fi_lines.size(); i++) {
         if (starts_with(fi_lines[i].c_str(), "#include")) {
             replace_include(fi_lines[i], lines, base_dir);

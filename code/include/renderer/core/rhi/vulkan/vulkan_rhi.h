@@ -53,7 +53,7 @@ namespace rhi {
     public:
         VulkanRHI() = default;
         ~VulkanRHI() override;
-        void init(const void* window) override;
+        void init(const zr::platform::PlatformContext& context) override;
         void destroy() override;
 
         bool begin_frame() override;

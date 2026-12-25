@@ -66,6 +66,10 @@ namespace zr{
             inline uint64_t object_id() const { return _object_id; }
             inline uint32_t content_version() const { return _content_version; }
             inline uint32_t active_index() const { return _active_idx; }
+            /// Optional AssetManager identity for async/streamed textures.
+            /// Zero preserves the existing synchronous texture path.
+            inline uint64_t asset_id() const { return _asset_id; }
+            inline void set_asset_id(uint64_t id) { _asset_id = id; }
             inline bool has_content() const { return !_tex_contents.empty(); }
             /// Read-only texture content used by the renderer resource registry.
             inline const std::vector<TextureContent>& contents() const { return _tex_contents; }
@@ -83,6 +87,7 @@ namespace zr{
         protected:
             std::vector<TextureContent> _tex_contents;
             uint64_t _object_id{0};
+            uint64_t _asset_id{0};
             uint32_t _active_idx{0};
             uint32_t _content_version{0};
             bool _valid{true};

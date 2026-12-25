@@ -1,6 +1,10 @@
 #include <renderer.h>
 
 #include <core/render_cache.h>
+#include <core/asset_manager.h>
+#include <platform/platform.h>
+#include <platform/virtual_file_system.h>
+#include <utils/file_helper.h>
 #include <core/render_world.h>
 #include <core/pipeline_cache.h>
 #include <core/fg/frame_graph.h>
@@ -21,6 +25,10 @@ using namespace zr;
 
 struct Renderer::Impl {
     std::unique_ptr<rhi::RHI> rhi;
+    platform::PlatformContext platform_context;
+    std::shared_ptr<platform::VirtualFileSystem> vfs;
+    std::unique_ptr<platform::VirtualFileSystem::Scope> vfs_scope;
+    std::unique_ptr<core::AssetManager> asset_manager;
     std::unique_ptr<core::PipelineCache> pipeline_cache;
     std::unique_ptr<core::RenderResourceRegistry> registry;
     std::shared_ptr<core::RenderGraph> graph;
@@ -66,6 +74,9 @@ struct Renderer::Impl {
         if (!registry) {
             registry = std::make_unique<core::RenderResourceRegistry>(*rhi);
         }
+        if (registry) {
+            registry->set_asset_manager(asset_manager.get());
+        }
         camera_info = core::CameraInfo{};
 
         core::PipelineProfileBuildContext ctx;
@@ -92,25 +103,50 @@ Renderer::~Renderer() {
 }
 
 bool Renderer::init(const NativeWindowHandle& window, const RendererConfig& config) {
+    return init(platform::make_platform_context(window.window,
+                                                window.asset_manager,
+                                                config.asset_base_dir),
+                config);
+}
+
+bool Renderer::init(const platform::PlatformContext& context,
+                    const RendererConfig& config) {
     if (_impl->initialized) {
         shutdown();
     }
     _impl->sample_count = static_cast<uint32_t>(config.samples);
     _impl->frame_id = 0;
 
+    platform::PlatformContext effective = context;
+    if (effective.asset_root.empty()) {
+        effective.asset_root = !config.asset_base_dir.empty()
+            ? config.asset_base_dir
+            : utils::FileHelper::assert_base_dir;
+    }
+    _impl->platform_context = effective;
+    _impl->vfs = platform::VirtualFileSystem::create(
+        effective.asset_manager, effective.asset_root);
+    _impl->vfs_scope =
+        std::make_unique<platform::VirtualFileSystem::Scope>(_impl->vfs);
+    _impl->asset_manager = std::make_unique<core::AssetManager>(_impl->vfs);
+
     _impl->profile = core::create_pipeline_profile(config.profile, core::PipelineProfileConfig{});
     if (!_impl->profile) {
+        shutdown();
         return false;
     }
 
     _impl->rhi = rhi::create_rhi();
     if (!_impl->rhi) {
+        shutdown();
         return false;
     }
     _impl->rhi->set_pipeline_cache_path(config.pipeline_cache_path);
-    _impl->rhi->init(window.window);
-    _impl->pipeline_cache = std::make_unique<core::PipelineCache>(_impl->rhi.get());
+    _impl->rhi->init(_impl->platform_context);
+    _impl->pipeline_cache = std::make_unique<core::PipelineCache>(
+        _impl->rhi.get(), _impl->vfs.get());
     _impl->registry = std::make_unique<core::RenderResourceRegistry>(*_impl->rhi);
+    _impl->registry->set_asset_manager(_impl->asset_manager.get());
 
     const auto swapchain_info = _impl->rhi->get_swapchain_info();
     if (swapchain_info.width > 0 && swapchain_info.height > 0) {
@@ -124,28 +160,26 @@ bool Renderer::init(const NativeWindowHandle& window, const RendererConfig& conf
 }
 
 void Renderer::shutdown() {
-    if (!_impl || !_impl->initialized) {
-        if (_impl && (_impl->rhi || _impl->graph || _impl->registry)) {
-            if (_impl->rhi) {
-                _impl->rhi->wait_idle();
-            }
-            _impl->clear_graph();
-            _impl->pipeline_cache.reset();
-            _impl->registry.reset();
-            _impl->rhi.reset();
-        }
-        if (_impl) {
-            _impl->profile.reset();
-        }
+    if (!_impl) {
         return;
     }
     if (_impl->rhi) {
         _impl->rhi->wait_idle();
     }
+    if (_impl->asset_manager) {
+        _impl->asset_manager->release_all_gpu();
+    }
     _impl->clear_graph();
     _impl->pipeline_cache.reset();
     _impl->registry.reset();
+    if (_impl->asset_manager) {
+        _impl->asset_manager->shutdown();
+        _impl->asset_manager.reset();
+    }
     _impl->rhi.reset();
+    _impl->vfs_scope.reset();
+    _impl->vfs.reset();
+    _impl->platform_context = platform::PlatformContext{};
     _impl->profile.reset();
     _impl->initialized = false;
 }
@@ -278,4 +312,12 @@ rhi::SwapchainInfo Renderer::get_swapchain_info() const {
         return {};
     }
     return _impl->rhi->get_swapchain_info();
+}
+
+platform::VirtualFileSystem* Renderer::get_vfs() const {
+    return _impl ? _impl->vfs.get() : nullptr;
+}
+
+core::AssetManager* Renderer::get_asset_manager() const {
+    return _impl ? _impl->asset_manager.get() : nullptr;
 }

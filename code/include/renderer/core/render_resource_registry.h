@@ -19,6 +19,7 @@ namespace zr {
         class UniformBuffer;
         class DescriptorSet;
         class Pipeline;
+        class AssetManager;
 
         /// Renderer-owned GPU resource registry. All resources are keyed by the
         /// stable object ids extracted into RenderWorld; scene pointers are only
@@ -44,6 +45,10 @@ namespace zr {
             RenderResourceRegistry& operator=(const RenderResourceRegistry&) = delete;
 
             void reset();
+            /// Attach the renderer-owned asset runtime. When set, prepare()
+            /// pumps pending GPU asset uploads before scene resources and
+            /// asset-backed textures are ensured ready on first use.
+            void set_asset_manager(AssetManager* asset_manager);
             /// Synchronize CPU snapshots into GPU resources: prune removed
             /// objects, upload dirty meshes/textures, and refresh uniform data.
             void prepare(const RenderWorld& world);

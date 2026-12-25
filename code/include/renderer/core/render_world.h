@@ -35,6 +35,7 @@ namespace zr {
 
         struct TextureSnapshot {
             uint64_t id{0};
+            uint64_t asset_id{0};
             uint32_t content_version{0};
             uint32_t active_idx{0};
             std::shared_ptr<sg::Texture> texture;

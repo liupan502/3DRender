@@ -4,11 +4,10 @@
 
 #include <core/material_package.h>
 
-#include <utils/file_helper.h>
+#include <platform/virtual_file_system.h>
 
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <mutex>
 #include <sstream>
 
@@ -41,38 +40,6 @@ constexpr uint16_t kStageVertex = 0x1;
 constexpr uint16_t kStageFragment = 0x2;
 
 constexpr uint32_t kLegacyMaxDirectionalLights = 5;
-
-std::mutex g_cache_mutex;
-std::unordered_map<std::string, std::shared_ptr<MaterialPackage>> g_cache;
-
-std::string to_full_path(const std::string& path) {
-    std::string full = utils::FileHelper::assert_base_dir + path;
-#if defined(_WIN32)
-    for (char& c : full) {
-        if (c == '/') {
-            c = '\\';
-        }
-    }
-#endif
-    return full;
-}
-
-bool read_file(const std::string& full_path, std::vector<uint8_t>& out) {
-    std::ifstream input(full_path, std::ios::binary | std::ios::ate);
-    if (!input) {
-        return false;
-    }
-    const std::streamoff length = input.tellg();
-    if (length <= 0) {
-        return false;
-    }
-    input.seekg(0, std::ios::beg);
-    out.resize(static_cast<size_t>(length));
-    if (!input.read(reinterpret_cast<char*>(out.data()), length)) {
-        return false;
-    }
-    return true;
-}
 
 bool set_error(std::string* error, const std::string& message) {
     if (error) {
@@ -196,26 +163,36 @@ bool MaterialShaderEntry::find_binding(const std::string& name,
 
 std::shared_ptr<const MaterialPackage> MaterialPackage::load(
         const std::string& path, std::string* error) {
-    if (path.empty()) {
-        set_error(error, "empty material package path");
+    auto vfs = platform::VirtualFileSystem::active();
+    if (!vfs) {
+        set_error(error, "no active virtual file system");
         return nullptr;
     }
+    return vfs->material_package_cache().load(*vfs, path, error);
+}
 
-    const std::string full_path = to_full_path(path);
-    {
-        std::lock_guard<std::mutex> lock(g_cache_mutex);
-        auto it = g_cache.find(full_path);
-        if (it != g_cache.end()) {
-            return it->second;
-        }
+std::shared_ptr<const MaterialPackage> MaterialPackage::load(
+        const platform::VirtualFileSystem& vfs,
+        const std::string& path, std::string* error) {
+    return vfs.material_package_cache().load(vfs, path, error);
+}
+
+std::shared_ptr<const MaterialPackage> MaterialPackage::reload(
+        const std::string& path, std::string* error) {
+    auto vfs = platform::VirtualFileSystem::active();
+    if (!vfs) {
+        set_error(error, "no active virtual file system");
+        return nullptr;
     }
+    return vfs->material_package_cache().reload(*vfs, path, error);
+}
 
-    std::vector<uint8_t> raw;
-    if (!read_file(full_path, raw)) {
+std::shared_ptr<MaterialPackage> MaterialPackage::parse_package(
+        const std::string& path, const std::string& raw, std::string* error) {
+    if (raw.empty()) {
         set_error(error, "cannot read material package: " + path);
         return nullptr;
     }
-
     std::shared_ptr<MaterialPackage> package(new MaterialPackage());
     package->_path = path;
     package->_storage.resize((raw.size() + 3) / 4, 0);
@@ -228,10 +205,65 @@ std::shared_ptr<const MaterialPackage> MaterialPackage::load(
         set_error(error, path + ": " + parse_error);
         return nullptr;
     }
+    return package;
+}
 
-    std::lock_guard<std::mutex> lock(g_cache_mutex);
-    auto inserted = g_cache.emplace(full_path, package);
+std::shared_ptr<const MaterialPackage> MaterialPackageCache::load(
+        const platform::VirtualFileSystem& vfs,
+        const std::string& path, std::string* error) {
+    if (path.empty()) {
+        set_error(error, "empty material package path");
+        return nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        auto it = _packages.find(path);
+        if (it != _packages.end()) {
+            return it->second;
+        }
+    }
+
+    std::string raw;
+    if (!vfs.try_load_content(path, raw) || raw.empty()) {
+        set_error(error, "cannot read material package: " + path);
+        return nullptr;
+    }
+    std::shared_ptr<MaterialPackage> package =
+        MaterialPackage::parse_package(path, raw, error);
+    if (!package) {
+        return nullptr;
+    }
+
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto inserted = _packages.emplace(path, package);
     return inserted.first->second;
+}
+
+std::shared_ptr<const MaterialPackage> MaterialPackageCache::reload(
+        const platform::VirtualFileSystem& vfs,
+        const std::string& path, std::string* error) {
+    erase(path);
+    return load(vfs, path, error);
+}
+
+void MaterialPackageCache::erase(const std::string& path) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _packages.erase(path);
+}
+
+void MaterialPackageCache::clear() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _packages.clear();
+}
+
+bool MaterialPackageCache::contains(const std::string& path) const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _packages.find(path) != _packages.end();
+}
+
+size_t MaterialPackageCache::size() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _packages.size();
 }
 
 bool MaterialPackage::parse(std::string* error) {

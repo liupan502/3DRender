@@ -13,6 +13,9 @@
 #include <core/pipeline_key.h>
 
 namespace zr {
+namespace platform {
+class VirtualFileSystem;
+}
 namespace core {
 
 /// Small helper used by the RHI to load/save persistent pipeline cache blobs.
@@ -37,7 +40,8 @@ class PipelineCache {
 public:
     using Factory = std::function<std::shared_ptr<Pipeline>(const PipelineKey&)>;
 
-    explicit PipelineCache(rhi::RHI* rhi = nullptr);
+    explicit PipelineCache(rhi::RHI* rhi = nullptr,
+                           platform::VirtualFileSystem* vfs = nullptr);
     ~PipelineCache() = default;
 
     PipelineCache(const PipelineCache&) = delete;
@@ -55,6 +59,8 @@ public:
     size_t descriptor_layout_count() const { return _descriptor_layouts.size(); }
 
     rhi::RHI* rhi() const { return _rhi; }
+    void set_vfs(platform::VirtualFileSystem* vfs) { _vfs = vfs; }
+    platform::VirtualFileSystem* vfs() const { return _vfs; }
 
     /// Build or fetch a material pipeline. Converts the legacy PipelineFeature
     /// input into an explicit PipelineKey using reflected package metadata.
@@ -85,6 +91,7 @@ public:
 
 private:
     rhi::RHI* _rhi{nullptr};
+    platform::VirtualFileSystem* _vfs{nullptr};
     std::unordered_map<PipelineKey, std::shared_ptr<Pipeline>, PipelineKeyHash> _pipelines;
     std::unordered_map<uint64_t, std::shared_ptr<DescriptorLayout>> _descriptor_layouts;
     PipelineCacheStats _stats;

@@ -7,6 +7,7 @@
 
 #include <scenegraph/geometry/gltf_node.h>
 #include <utils/file_helper.h>
+#include <platform/virtual_file_system.h>
 #include <scenegraph/components/mesh.h>
 #include <core/material_package.h>
 #include <scenegraph/components/material.h>
@@ -38,8 +39,12 @@ using namespace zr::sg;
 namespace {
 
 bool file_exists(const std::string& relative_path) {
+    auto vfs = zr::utils::FileHelper::vfs();
+    if (!vfs) {
+        return false;
+    }
     std::string content;
-    return zr::utils::FileHelper::try_load_content(relative_path, content);
+    return vfs->try_load_content(relative_path, content);
 }
 
 const char* cgltf_result_name(cgltf_result result) {
@@ -63,8 +68,9 @@ cgltf_result cgltf_read_file(const cgltf_memory_options*,
                              const char* path,
                              cgltf_size* size,
                              void** data) {
+    auto vfs = zr::utils::FileHelper::vfs();
     std::string content;
-    if (!zr::utils::FileHelper::try_load_content(path ? path : "", content)) {
+    if (!vfs || !vfs->try_load_content(path ? path : "", content)) {
         *size = 0;
         *data = nullptr;
         return cgltf_result_file_not_found;
@@ -149,7 +155,7 @@ bool is_unsupported_required_extension(const char* extension) {
 GltfNode::GltfNode(const std::string& path, const std::string& material_file_path, const std::string& name) : Node(name) {
     _gltf_data = nullptr;
     _gltf_path=path;
-    _base_dir = utils::FileHelper().get_dir_name_from_path(path);
+    _base_dir = platform::VirtualFileSystem::get_dir_name_from_path(path);
     _is_valid = parse_gltf(path);
     if (!_is_valid) {
         std::cerr << "GltfNode failed to load " << path;
@@ -162,7 +168,8 @@ GltfNode::GltfNode(const std::string& path, const std::string& material_file_pat
         std::string package_path;
         if (!material_file_path.empty()) {
             package_path = _base_dir + material_file_path;
-            if (utils::FileHelper::is_directory(package_path)) {
+            auto vfs = utils::FileHelper::vfs();
+            if (vfs && vfs->is_directory(package_path)) {
                 if (package_path.back() != '/' && package_path.back() != '\\') {
                     package_path += '/';
                 }
@@ -184,7 +191,9 @@ GltfNode::GltfNode(const std::string& path, const std::string& material_file_pat
 }
 
 bool GltfNode::apply_material_package(const std::string& package_path) {
-    auto package = core::MaterialPackage::load(package_path);
+    auto vfs = utils::FileHelper::vfs();
+    auto package = vfs ? core::MaterialPackage::load(*vfs, package_path)
+                       : core::MaterialPackage::load(package_path);
     if (!package || !package->valid()) {
         std::cerr << "material package not found or invalid: "
                   << package_path << std::endl;
@@ -248,7 +257,11 @@ bool GltfNode::save_external_material() {
         _material_path=get_name()+".mat";
     }
 
-    bool save_to_directory = utils::FileHelper::is_directory(_base_dir + _material_path);
+    auto vfs = utils::FileHelper::vfs();
+    if (!vfs) {
+        return false;
+    }
+    bool save_to_directory = vfs->is_directory(_base_dir + _material_path);
     if (!save_to_directory) {
         std::string lower_path = _material_path;
         std::transform(lower_path.begin(), lower_path.end(), lower_path.begin(),
@@ -258,7 +271,7 @@ bool GltfNode::save_external_material() {
     }
 
     if (save_to_directory) {
-        utils::FileHelper::create_directory(_base_dir + _material_path);
+        vfs->create_directory(_base_dir + _material_path);
         bool ok = true;
         std::function<void(std::shared_ptr<Node>)> save_mat =
             [&](std::shared_ptr<Node> node) {
@@ -278,16 +291,11 @@ bool GltfNode::save_external_material() {
                         file_name = "material";
                     }
 
-                    std::stringstream ss;
-                    ss << utils::FileHelper::assert_base_dir
-                       << _base_dir << _material_path << "/" << file_name << ".mat";
+                    const std::string material_file =
+                        _base_dir + _material_path + "/" + file_name + ".mat";
                     Json::StreamWriterBuilder writer;
                     std::string jsonString = Json::writeString(writer, mat);
-                    std::ofstream outputFile(ss.str());
-                    if (outputFile.is_open()) {
-                        outputFile << jsonString;
-                        outputFile.close();
-                    } else {
+                    if (!vfs->write_file(material_file, jsonString)) {
                         ok = false;
                     }
                 }
@@ -324,17 +332,7 @@ bool GltfNode::save_external_material() {
     // 输出生成的 JSON 字符串
     Json::StreamWriterBuilder writer;
     std::string jsonString = Json::writeString(writer, root);
-    std::stringstream ss;
-    ss << utils::FileHelper().assert_base_dir<<_base_dir << _material_path;
-    //std::cout << ss.str()<< std::endl;
-    std::ofstream outputFile( ss.str()); // 打开输出文件
-    if (outputFile.is_open()) { // 检查文件是否成功打开
-        outputFile << jsonString; // 将字符串写入文件
-        outputFile.close(); // 关闭文件
-        return true;
-    } else {
-        return false;
-    }
+    return vfs->write_file(_base_dir + _material_path, jsonString);
 }
 
 GltfNode::~GltfNode() {
@@ -1044,7 +1042,8 @@ bool GltfNode::parse_scene(const cgltf_scene* scene) {
 }
 
 bool GltfNode::parse_gltf(const std::string& path) {
-    if (!utils::FileHelper::try_load_content(path, _gltf_file_data) ||
+    auto vfs = utils::FileHelper::vfs();
+    if (!vfs || !vfs->try_load_content(path, _gltf_file_data) ||
         _gltf_file_data.empty()) {
         _error = "failed to read glTF file";
         return false;

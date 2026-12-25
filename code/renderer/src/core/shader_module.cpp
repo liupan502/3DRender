@@ -3,6 +3,7 @@
 //
 #include <core/core.h>
 #include <utils/file_helper.h>
+#include <platform/virtual_file_system.h>
 #include <utils/log.h>
 #include <string.h>
 
@@ -10,7 +11,8 @@ using namespace  zr::core;
 
 void ShaderModule::load_shader_from_file(const char *file_path) {
 
-    std::string content = utils::FileHelper().load_content(file_path);
+    auto vfs = utils::FileHelper::vfs();
+    std::string content = vfs ? vfs->load_content(file_path) : std::string();
     VkShaderModuleCreateInfo shader_module_ci;
     
     shader_module_ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;

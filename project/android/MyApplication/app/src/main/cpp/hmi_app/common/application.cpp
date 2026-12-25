@@ -2,14 +2,14 @@
 // Created by zhida.ji1 on 2022/9/6.
 //
 #include "application.h"
+#include <platform/platform.h>
 using namespace hmi_app;
 using namespace zr;
 bool Application::init(AAssetManager* asset_mgr, ANativeWindow* window) {
-    zr::NativeWindowHandle handle{};
-    handle.window = window;
-    handle.asset_manager = asset_mgr;
+    zr::platform::PlatformContext context =
+        zr::platform::make_platform_context(window, asset_mgr);
     zr::RendererConfig config{};
-    if (!_renderer.init(handle, config)) {
+    if (!_renderer.init(context, config)) {
         return false;
     }
 
