@@ -127,6 +127,7 @@ void Material::update_texture(TextureType type, std::shared_ptr<Texture> tex)
     {
         _ability.enable_texture = tex ? 1 : 0;
     }
+    bump_version();
 }
 
 void Material::set_custom_shader(const std::string& vertex_shader_path,
@@ -140,12 +141,14 @@ void Material::set_custom_shader(const std::string& vertex_shader_path,
     _shader_desc.shader_key = shader_key;
     _shader_desc.shader_package = shader_package;
     compute_custom_layout_hash();
+    bump_version();
 }
 
 void Material::add_custom_param(const MaterialParam& param) {
     _shader_desc.builtin = false;
     _shader_desc.params.emplace_back(param);
     compute_custom_layout_hash();
+    bump_version();
 }
 
 void Material::set_custom_texture(const std::string& name, uint32_t binding,
@@ -171,6 +174,7 @@ void Material::set_custom_texture(const std::string& name, uint32_t binding,
         }
     }
     compute_custom_layout_hash();
+    bump_version();
 }
 
 void Material::set_custom_layout(const std::vector<MaterialParam>& params,
@@ -179,6 +183,7 @@ void Material::set_custom_layout(const std::vector<MaterialParam>& params,
     _shader_desc.params = params;
     _shader_desc.param_block_size = param_block_size;
     compute_custom_layout_hash();
+    bump_version();
 }
 
 void Material::apply_builtin_shader(bool lit) {
@@ -193,6 +198,7 @@ void Material::apply_builtin_shader(bool lit) {
     _shader_desc.textures.clear();
     _ability.enable_light = lit ? 1 : 0;
     compute_custom_layout_hash();
+    bump_version();
 }
 
 void Material::compute_custom_layout_hash() {
@@ -289,6 +295,7 @@ bool Material::load_shader_entry(
         }
     }
     compute_custom_layout_hash();
+    bump_version();
     return true;
 }
 
@@ -329,6 +336,7 @@ void Material::set_light_enabled(bool enabled)
         _shader_desc.shader_package = core::kDefaultMaterialPackage;
         compute_custom_layout_hash();
     }
+    bump_version();
 }
 
 bool Material::get_light_enabled() const
@@ -339,6 +347,7 @@ bool Material::get_light_enabled() const
 void Material::set_skin_enabled(bool enabled)
 {
     _ability.enable_skin = enabled ? 1 : 0;
+    bump_version();
 }
 
 bool Material::get_skin_enabled() const
@@ -349,6 +358,7 @@ bool Material::get_skin_enabled() const
 void Material::set_color_enabled(bool enabled)
 {
     _ability.enable_color = enabled ? 1 : 0;
+    bump_version();
 }
 
 bool Material::get_color_enabled() const
@@ -359,6 +369,7 @@ bool Material::get_color_enabled() const
 void Material::set_base_color_factor(const glm::vec4& base_color_factor)
 {
     _frag_uniform_buf_obj.base_color_factor = base_color_factor;
+    bump_version();
 }
 
 glm::vec4 Material::get_base_color_factor() const
@@ -369,11 +380,13 @@ glm::vec4 Material::get_base_color_factor() const
 void Material::set_pbr_params(PbrParams params)
 {
     _pbr_params = params;
+    bump_version();
 }
 
 void Material::set_environment_enabled(bool enabled)
 {
     _ability.enable_environment = enabled ? 1 : 0;
+    bump_version();
 }
 bool Material::get_environment_enabled()
 {
@@ -388,6 +401,7 @@ bool Material::get_transparent_enabled() const
 void Material::set_transparent_enabled(bool enabled)
 {
     _ability.enable_transparent = enabled ? 1 : 0;
+    bump_version();
 }
 
 bool Material::get_blend_enabled() const
@@ -398,6 +412,7 @@ bool Material::get_blend_enabled() const
 void Material::set_blend_enabled(bool enabled)
 {
     _ability.enable_blend = enabled ? 1 : 0;
+    bump_version();
 }
 
 int Material::get_cull_mode() const
@@ -408,6 +423,7 @@ int Material::get_cull_mode() const
 void Material::set_cull_mode(int cull_mode)
 {
     _ability.cull_mode = cull_mode;
+    bump_version();
 }
 
 bool Material::get_depth_enabled() const
@@ -418,6 +434,7 @@ bool Material::get_depth_enabled() const
 void Material::set_depth_enabled(bool enabled)
 {
     _ability.enable_depth = enabled ? 1 : 0;
+    bump_version();
 }
 
 bool Material::save(const std::string &path)
@@ -645,6 +662,7 @@ void Material::loadjson(Json::Value &json_mat,
                         json_base_color_factor[2].asFloat(), json_base_color_factor[3].asFloat());
         set_base_color_factor(color);
     }
+    bump_version();
 }
 bool Material::load(const std::string &path)
 {

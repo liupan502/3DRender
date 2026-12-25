@@ -1,6 +1,7 @@
 #include <renderer.h>
 
 #include <core/render_cache.h>
+#include <core/render_world.h>
 #include <core/fg/frame_graph.h>
 #include <core/fg/pipeline_profile.h>
 #include <core/renderers/render_pass_module.h>
@@ -19,9 +20,12 @@ using namespace zr;
 
 struct Renderer::Impl {
     std::unique_ptr<rhi::RHI> rhi;
-    std::unique_ptr<core::RenderCache> render_cache;
+    std::unique_ptr<core::RenderResourceRegistry> registry;
     std::shared_ptr<core::RenderGraph> graph;
     std::unique_ptr<core::RenderPipelineProfile> profile;
+
+    core::RenderWorldExtractor extractor;
+    core::RenderWorld render_world;
 
     core::CameraInfo camera_info;
     uint32_t sample_count{1};
@@ -40,8 +44,8 @@ struct Renderer::Impl {
 
     void reset_for_rebuild() {
         clear_graph();
-        if (render_cache) {
-            render_cache->reset();
+        if (registry) {
+            registry->reset();
         }
         graph_width = 0;
         graph_height = 0;
@@ -54,8 +58,8 @@ struct Renderer::Impl {
         rhi->wait_idle();
         reset_for_rebuild();
         graph = std::make_shared<core::RenderGraph>(*rhi);
-        if (!render_cache) {
-            render_cache = std::make_unique<core::RenderCache>(*rhi);
+        if (!registry) {
+            registry = std::make_unique<core::RenderResourceRegistry>(*rhi);
         }
         camera_info = core::CameraInfo{};
 
@@ -99,7 +103,7 @@ bool Renderer::init(const NativeWindowHandle& window, const RendererConfig& conf
         return false;
     }
     _impl->rhi->init(window.window);
-    _impl->render_cache = std::make_unique<core::RenderCache>(*_impl->rhi);
+    _impl->registry = std::make_unique<core::RenderResourceRegistry>(*_impl->rhi);
 
     const auto swapchain_info = _impl->rhi->get_swapchain_info();
     if (swapchain_info.width > 0 && swapchain_info.height > 0) {
@@ -114,12 +118,12 @@ bool Renderer::init(const NativeWindowHandle& window, const RendererConfig& conf
 
 void Renderer::shutdown() {
     if (!_impl || !_impl->initialized) {
-        if (_impl && (_impl->rhi || _impl->graph || _impl->render_cache)) {
+        if (_impl && (_impl->rhi || _impl->graph || _impl->registry)) {
             if (_impl->rhi) {
                 _impl->rhi->wait_idle();
             }
             _impl->clear_graph();
-            _impl->render_cache.reset();
+            _impl->registry.reset();
             _impl->rhi.reset();
         }
         if (_impl) {
@@ -131,7 +135,7 @@ void Renderer::shutdown() {
         _impl->rhi->wait_idle();
     }
     _impl->clear_graph();
-    _impl->render_cache.reset();
+    _impl->registry.reset();
     _impl->rhi.reset();
     _impl->profile.reset();
     _impl->initialized = false;
@@ -173,21 +177,42 @@ FrameResult Renderer::render(engine::View& view) {
         }
     }
 
+    // Scene lifecycle runs before extraction; the renderer never mutates scene
+    // components from here on.
     scene->update();
     scene->pre_frame();
 
-    auto camera = std::dynamic_pointer_cast<sg::PerspectiveCamera>(scene->get_active_camera());
+    std::shared_ptr<sg::Camera> camera = view.get_camera();
+    if (!camera) {
+        camera = scene->get_active_camera();
+    }
     if (!camera) {
         return FrameResult::Skipped;
     }
 
-    const auto& viewport = view.get_viewport();
-    const float aspect = (viewport.width > 0 && viewport.height > 0)
-        ? static_cast<float>(viewport.width) / static_cast<float>(viewport.height)
-        : static_cast<float>(swapchain_info.width) / static_cast<float>(swapchain_info.height);
-    camera->set_aspect_ratio(aspect);
-    _impl->camera_info.view_mat = camera->get_view();
-    _impl->camera_info.proj_mat = camera->get_projection();
+    auto output_target = view.get_render_target();
+    const rhi::Viewport requested_viewport = view.get_viewport();
+    rhi::Viewport effective_viewport = requested_viewport;
+    if (effective_viewport.width == 0 || effective_viewport.height == 0) {
+        uint32_t fallback_width = swapchain_info.width;
+        uint32_t fallback_height = swapchain_info.height;
+        if (output_target) {
+            const auto target_extent = output_target->get_extent();
+            if (target_extent.width > 0 && target_extent.height > 0) {
+                fallback_width = target_extent.width;
+                fallback_height = target_extent.height;
+            }
+        }
+        effective_viewport.left = 0;
+        effective_viewport.top = 0;
+        effective_viewport.width = fallback_width;
+        effective_viewport.height = fallback_height;
+    }
+
+    _impl->extractor.extract(*scene, camera.get(), effective_viewport,
+                             _impl->frame_id, _impl->render_world);
+    _impl->camera_info.view_mat = _impl->render_world.camera.view_mat;
+    _impl->camera_info.proj_mat = _impl->render_world.camera.proj_mat;
 
     if (!_impl->rhi->begin_frame()) {
         // A swapchain rebuild may have happened in begin_frame; the next render
@@ -195,10 +220,26 @@ FrameResult Renderer::render(engine::View& view) {
         return FrameResult::Skipped;
     }
 
-    _impl->render_cache->upload_scene(*scene);
-    _impl->render_cache->update_scene(*scene);
-    _impl->graph->execute(*scene, *_impl->render_cache,
-                          &_impl->camera_info, _impl->frame_id);
+    _impl->registry->prepare(_impl->render_world);
+
+    rhi::Viewport output_viewport{};
+    if (requested_viewport.width > 0 && requested_viewport.height > 0) {
+        output_viewport = requested_viewport;
+    }
+    _impl->graph->execute(_impl->render_world, *_impl->registry,
+                          &_impl->camera_info, _impl->frame_id,
+                          output_viewport, output_target);
+    _impl->registry->commit_frame(_impl->render_world);
+
+    if (output_target) {
+        // The final output did not touch the acquired swapchain image; move it
+        // to present layout so presenting the frame stays validation-clean.
+        if (auto swapchain_texture = _impl->rhi->get_swapchain_texture()) {
+            _impl->rhi->transition_texture(swapchain_texture,
+                                           rhi::TextureLayout::Undefined,
+                                           rhi::TextureLayout::Present);
+        }
+    }
 
     _impl->rhi->end_frame();
     _impl->rhi->present();

@@ -82,7 +82,8 @@ add_library(z_renderer
         src/core/fg/fg_render_resource.cpp
         src/core/fg/pipeline_profile.cpp
 
-        src/core/render_cache.cpp
+        src/core/render_world.cpp
+        src/core/render_resource_registry.cpp
 
         #utils
         src/utils/obj_loader.cpp

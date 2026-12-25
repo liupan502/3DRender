@@ -12,7 +12,7 @@
 
 namespace zr{
     namespace core{
-        class RenderCache;
+        class RenderResourceRegistry;
     }
     namespace sg{
 
@@ -35,8 +35,8 @@ namespace zr{
         };
 
         class Texture {
-        friend class core::RenderCache;
-        protected:
+        friend class core::RenderResourceRegistry;
+        public:
 
             struct ImageDataInfo {
                 int width{0};
@@ -62,6 +62,13 @@ namespace zr{
         public:
             Texture();
             inline bool is_valid() const { return _valid; }
+            /// Stable texture identity and content version for renderer registries.
+            inline uint64_t object_id() const { return _object_id; }
+            inline uint32_t content_version() const { return _content_version; }
+            inline uint32_t active_index() const { return _active_idx; }
+            inline bool has_content() const { return !_tex_contents.empty(); }
+            /// Read-only texture content used by the renderer resource registry.
+            inline const std::vector<TextureContent>& contents() const { return _tex_contents; }
             virtual ~Texture();
 
         protected:

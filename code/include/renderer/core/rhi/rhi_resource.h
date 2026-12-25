@@ -334,6 +334,18 @@ namespace rhi {
             return static_cast<uint32_t>(_ci.color_attachments.size());
         }
 
+        Extent2D get_extent() const {
+            if (!_ci.color_attachments.empty()) {
+                return Extent2D{_ci.color_attachments[0].first.width,
+                                _ci.color_attachments[0].first.height};
+            }
+            if (_ci.depth_attachment.first.fmt != ColorFormat::None) {
+                return Extent2D{_ci.depth_attachment.first.width,
+                                _ci.depth_attachment.first.height};
+            }
+            return Extent2D{};
+        }
+
     protected:
         RenderTargetCreateInfo _ci;
     };

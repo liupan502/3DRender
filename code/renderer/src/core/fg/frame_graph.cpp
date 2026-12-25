@@ -2,8 +2,6 @@
 #include <core/render_cache.h>
 #include <core/renderers/render_pass_module.h>
 #include <core/pipeline_manager.h>
-#include <scenegraph/scene.h>
-#include <scenegraph/components/camera.h>
 #include <rhi/rhi.h>
 #include <rhi/rhi_resource.h>
 
@@ -849,8 +847,10 @@ std::shared_ptr<rhi::RenderTarget> RenderGraph::get_or_create_render_target(
     return targets[slot];
 }
 
-void RenderGraph::execute(sg::Scene& scene, RenderCache& cache,
-                          const CameraInfo* camera_info, uint32_t frame_id) {
+void RenderGraph::execute(const RenderWorld& world, RenderResourceRegistry& registry,
+                          const CameraInfo* camera_info, uint32_t frame_id,
+                          const rhi::Viewport& output_viewport,
+                          rhi::RenderTargetRef output_target) {
     if (!_rhi) {
         return;
     }
@@ -870,11 +870,14 @@ void RenderGraph::execute(sg::Scene& scene, RenderCache& cache,
 
     RenderFrameContext ctx;
     ctx.rhi = _rhi;
-    ctx.cache = &cache;
-    ctx.scene = &scene;
-    ctx.camera = scene.get_active_camera().get();
+    ctx.registry = &registry;
+    ctx.world = &world;
     ctx.camera_info = camera_info;
     ctx.frame_id = frame_id;
+    ctx.viewport = output_viewport;
+    const auto swapchain_info = _rhi->get_swapchain_info();
+    ctx.graph_width = swapchain_info.width;
+    ctx.graph_height = swapchain_info.height;
 
     for (const auto& pass_name : _ordered_passes) {
         auto pass_it = _render_pass_map.find(pass_name);
@@ -908,7 +911,11 @@ void RenderGraph::execute(sg::Scene& scene, RenderCache& cache,
             res.input_textures.emplace_back(tex);
         }
 
-        res.render_target = get_or_create_render_target(plan, slot);
+        if (plan.is_swapchain && output_target) {
+            res.render_target = output_target;
+        } else {
+            res.render_target = get_or_create_render_target(plan, slot);
+        }
 
         ctx.pipeline_mgr = pass->get_or_create_pipeline_manager(*_rhi).get();
         pass->prepare(res, ctx);
@@ -920,6 +927,19 @@ void RenderGraph::execute(sg::Scene& scene, RenderCache& cache,
             params.vp.top = 0;
             params.vp.width = display_size.width;
             params.vp.height = display_size.height;
+            if (plan.is_swapchain) {
+                if (output_viewport.width > 0 && output_viewport.height > 0) {
+                    params.vp = output_viewport;
+                } else if (output_target) {
+                    const auto target_extent = output_target->get_extent();
+                    if (target_extent.width > 0 && target_extent.height > 0) {
+                        params.vp.left = 0;
+                        params.vp.top = 0;
+                        params.vp.width = target_extent.width;
+                        params.vp.height = target_extent.height;
+                    }
+                }
+            }
             params.ci.color = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
             params.ci.depth = 1.0f;
             params.ci.stencil = 0;

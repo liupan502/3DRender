@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <typeindex>
@@ -60,6 +61,9 @@ namespace zr{
             virtual void pre_frame();
             inline std::string get_name() const { return _name;};
             inline size_t id() const { return _id;};
+            /// Monotonically increasing node state version.
+            inline uint64_t version() const { return _version; }
+            inline void bump_version() { ++_version; }
             inline void set_parent(Node* parent) { _parent = parent; };
             inline Node* parent() const { return _parent; };
             void add_child(std::shared_ptr<Node> child);
@@ -67,14 +71,14 @@ namespace zr{
             inline std::vector<std::shared_ptr<Node>> children() {return _children;};
             inline const std::vector<std::shared_ptr<Node>>& children() const {return _children;};
 
-            inline void set_rendering_side(RenderingSide rs) { _rs = rs; };
+            inline void set_rendering_side(RenderingSide rs) { _rs = rs; bump_version(); };
             inline RenderingSide get_rendering_side() const { return _rs;};
 
             bool is_jitter(); 
             void set_is_jitter(bool is_jitter); 
             
             bool is_visible() const ;
-            inline void set_is_visible(bool is_visible) { _is_visible = is_visible;};
+            inline void set_is_visible(bool is_visible) { _is_visible = is_visible; bump_version();};
             bool is_transparent();
             void set_is_transparent(bool is_transparent);
 
@@ -85,10 +89,10 @@ namespace zr{
             bool contains_light();
             std::shared_ptr<Mesh> get_mesh();
             std::shared_ptr<sg::Node> find_node(const std::string& node_name) const;
-            inline void set_is_joint(bool is_joint) { _is_joint = is_joint;};
+            inline void set_is_joint(bool is_joint) { _is_joint = is_joint; bump_version(); };
             inline bool is_joint() const { return _is_joint;};
             inline const glm::mat4& get_pre_world_mat() const { return _pre_world_mat; };
-            inline void set_pre_world_mat(const glm::mat4& pre_world_mat) { _pre_world_mat = pre_world_mat; };
+            inline void set_pre_world_mat(const glm::mat4& pre_world_mat) { _pre_world_mat = pre_world_mat; bump_version(); };
             void update_pre_world_mat();
             
             std::vector<std::shared_ptr<Animation>> get_animation(uint32_t key);
@@ -102,6 +106,7 @@ namespace zr{
 
             inline void set_visibility(float visibility) {
                 _visibility = visibility;
+                bump_version();
             }
 
 
@@ -159,6 +164,7 @@ namespace zr{
         private:
             std::string _name;
             size_t _id;
+            uint64_t _version{0};
             RenderingSide _rs = RENDERING_FRONT_SIDE;
             Node* _parent{nullptr};
             std::vector<std::shared_ptr<Node>> _children;

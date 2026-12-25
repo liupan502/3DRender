@@ -151,7 +151,7 @@ void TaaRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& rend
 
 void TaaRenderer::execute(const RenderFrameContext& ctx,
             FgRenderPass& render_pass, const PassResources& res) {
-    update_reproject_mat(ctx.scene);
+    update_reproject_mat(ctx.world);
     _taa_info_uniform_buf->update((const uint8_t*)(&_taa_info), sizeof(TaaInfo));
     render_pass.gpu_state().descriptor_set->update_desc_set_buffer({_taa_info_uniform_buf});
 
@@ -177,10 +177,12 @@ void TaaRenderer::update_weights() {
     }
 }
 
-void TaaRenderer::update_reproject_mat(sg::Scene* scene) {
-
-    std::shared_ptr<sg::Camera> camera = scene->get_active_camera();
-    auto current_mat = camera->get_projection() * camera->get_view();
+void TaaRenderer::update_reproject_mat(const RenderWorld* world) {
+    if (!world || !world->camera.valid) {
+        _taa_info.reproject = glm::mat4(1.0f);
+        return;
+    }
+    auto current_mat = world->camera.proj_mat * world->camera.view_mat;
 
     glm::mat4 scale_mat(1.0f);
     scale_mat[0][0] = _frame_size.x / _viewport.width;

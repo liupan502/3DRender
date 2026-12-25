@@ -25,5 +25,6 @@ void Skin::set_inverse_bind_mats_info(uint8_t* mats_ptr, uint32_t len) {
                 glm::vec4(ptr[12], ptr[13], ptr[14], ptr[15]));
         _inverse_bind_mats.emplace_back(mat);
     }
+    bump_version();
 }
 

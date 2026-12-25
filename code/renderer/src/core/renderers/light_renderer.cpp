@@ -5,10 +5,12 @@
 #include <core/buffer.h>
 #include <core/descriptor.h>
 #include <core/render_cache.h>
-#include <scenegraph/scene_graph.h>
+#include <scenegraph/components/material.h>
+#include <scenegraph/components/mesh.h>
 #include <scenegraph/components/skin.h>
 #include <algorithm>
 #include <map>
+#include <unordered_map>
 
 using namespace zr;
 using namespace zr::core;
@@ -92,48 +94,48 @@ void LightRenderer::declare_pass(FgRenderPass& main_pass, const PassDeclareConte
                                         depth_stencil_info);
 }
 
-void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node,
+void LightRenderer::try_update_light_data(const RenderWorld& world,
+                                    const DrawItem& item,
+                                    const MaterialSnapshot& material,
                                     const RenderFrameContext& ctx,
                                     std::shared_ptr<core::DescriptorSet> desc_set) {
-    if (!ctx.scene || !ctx.cache || !desc_set) {
+    (void)item;
+    if (!ctx.registry || !desc_set) {
         return;
     }
-    sg::Scene* scene = ctx.scene;
-    RenderCache& cache = *ctx.cache;
-    std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-    if (!material) {
-        return;
-    }
-    const bool custom_material = material->is_custom();
+    RenderResourceRegistry& registry = *ctx.registry;
+    const bool custom_material = material.shader_desc.is_custom;
 
     if (custom_material) {
-        auto custom_param_buf = cache.get_material_custom_buffer(*material);
-        if (custom_param_buf) {
-            desc_set->update_desc_set_buffer({custom_param_buf});
+        if (material.has_custom_buffer) {
+            auto custom_param_buf = registry.get_material_custom_buffer(material.id);
+            if (custom_param_buf) {
+                desc_set->update_desc_set_buffer({custom_param_buf});
+            }
         }
-        for (auto& texture_slot : material->get_custom_textures()) {
-            if (texture_slot.texture) {
-                auto texture = cache.get_texture(texture_slot.texture.get());
+        for (const auto& texture_slot : material.custom_textures) {
+            if (texture_slot.texture.id) {
+                auto texture = registry.get_texture(texture_slot.texture.id);
                 if (texture.valid()) {
                     desc_set->update_desc_set_texture(texture.sampler, texture.texture,
                         texture_slot.binding);
                 }
             }
         }
-        if (!material->get_shader_desc().lit) {
+        if (!material.shader_desc.lit) {
             return;
         }
     }
-    else if (!material->get_light_enabled()) {
+    else if (!material.ability.enable_light) {
         return;
     }
 
-    core::LightInfo node_light_info = scene->get_light_info();
+    const LightInfo& node_light_info = world.lights.info;
 
-    auto d_buffers = cache.get_directional_light_buffers();
-    auto s_buffer = cache.get_spot_light_buffer();
-    auto p_buffer = cache.get_point_light_buffer();
-    auto l_buffer = cache.get_light_vertex_buffer();
+    auto d_buffers = registry.get_directional_light_buffers();
+    auto s_buffer = registry.get_spot_light_buffer();
+    auto p_buffer = registry.get_point_light_buffer();
+    auto l_buffer = registry.get_light_vertex_buffer();
 
     if (custom_material) {
         CustomLightGlobals globals{};
@@ -141,21 +143,16 @@ void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node,
             std::min(node_light_info.directional_light_count, kMaxDirectionalLights),
             std::min(node_light_info.point_light_count, kMaxPointLights),
             std::min(node_light_info.spot_light_count, kMaxSpotLights),
-            material->get_environment_enabled() && node_light_info.environment_light_count ? 1 : 0);
+            (material.ability.enable_environment && node_light_info.environment_light_count) ? 1 : 0);
 
-        auto point_nodes = scene->get_light_manager()->get_point_light_nodes();
-        for (uint32_t i = 0; i < point_nodes.size() && i < kMaxPointLights; ++i) {
-            glm::mat4 world_mat = point_nodes[i]->get_component<sg::Transform>()->get_world_matrix();
-            globals.point_positions[i] = world_mat[3];
+        for (size_t i = 0; i < world.lights.point.size() && i < kMaxPointLights; ++i) {
+            globals.point_positions[i] = world.lights.point[i].world_position;
         }
-        auto spot_nodes = scene->get_light_manager()->get_spot_light_nodes();
-        for (uint32_t i = 0; i < spot_nodes.size() && i < kMaxSpotLights; ++i) {
-            glm::mat4 world_mat = spot_nodes[i]->get_component<sg::Transform>()->get_world_matrix();
-            globals.spot_positions[i] = world_mat[3];
+        for (size_t i = 0; i < world.lights.spot.size() && i < kMaxSpotLights; ++i) {
+            globals.spot_positions[i] = world.lights.spot[i].world_position;
         }
-        auto camera = scene->get_active_camera();
-        if (camera) {
-            globals.camera_position = glm::vec4(camera->get_pos(), 1.0f);
+        if (world.camera.valid) {
+            globals.camera_position = glm::vec4(world.camera.position, 1.0f);
         }
 
         _light_counts_buf->update((const uint8_t*)&globals, sizeof(globals));
@@ -171,22 +168,25 @@ void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node,
             desc_set->update_desc_set_buffer({p_buffer});
         }
 
-        if (material->get_environment_enabled() && node_light_info.environment_light_count) {
-            auto prefiltered = cache.get_texture(scene->get_light_manager()->get_prefiltered_tex().get());
-            auto dfg = cache.get_texture(scene->get_light_manager()->get_dfg_tex().get());
-            if (prefiltered.valid()) {
-                desc_set->update_desc_set_texture(prefiltered.sampler, prefiltered.texture, 15);
+        if (material.ability.enable_environment && node_light_info.environment_light_count) {
+            if (world.lights.environment.valid) {
+                auto prefiltered = registry.get_texture(
+                    world.lights.environment.prefiltered_texture_id);
+                auto dfg = registry.get_texture(world.lights.environment.dfg_texture_id);
+                if (prefiltered.valid()) {
+                    desc_set->update_desc_set_texture(prefiltered.sampler, prefiltered.texture, 15);
+                }
+                if (dfg.valid()) {
+                    desc_set->update_desc_set_texture(dfg.sampler, dfg.texture, 16);
+                }
             }
-            if (dfg.valid()) {
-                desc_set->update_desc_set_texture(dfg.sampler, dfg.texture, 16);
-            }
-            auto sh_buf = cache.get_sh_buffer();
+            auto sh_buf = registry.get_sh_buffer();
             if (sh_buf) {
                 desc_set->update_desc_set_buffer({sh_buf});
             }
         }
 
-        auto pbr_params_buf = cache.get_material_pbr_buffer(*material);
+        auto pbr_params_buf = registry.get_material_pbr_buffer(material.id);
         if (pbr_params_buf) {
             desc_set->update_desc_set_buffer({pbr_params_buf});
         }
@@ -205,22 +205,25 @@ void LightRenderer::try_update_light_data(std::shared_ptr<sg::Node> node,
         desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{p_buffer}, node_light_info.point_light_count);
     }
 
-    if (material->get_environment_enabled() && node_light_info.environment_light_count) {
-        auto prefiltered = cache.get_texture(scene->get_light_manager()->get_prefiltered_tex().get());
-        auto dfg = cache.get_texture(scene->get_light_manager()->get_dfg_tex().get());
-        if (prefiltered.valid()) {
-            desc_set->update_desc_set_texture(prefiltered.sampler, prefiltered.texture, 15);
+    if (material.ability.enable_environment && node_light_info.environment_light_count) {
+        if (world.lights.environment.valid) {
+            auto prefiltered = registry.get_texture(
+                world.lights.environment.prefiltered_texture_id);
+            auto dfg = registry.get_texture(world.lights.environment.dfg_texture_id);
+            if (prefiltered.valid()) {
+                desc_set->update_desc_set_texture(prefiltered.sampler, prefiltered.texture, 15);
+            }
+            if (dfg.valid()) {
+                desc_set->update_desc_set_texture(dfg.sampler, dfg.texture, 16);
+            }
         }
-        if (dfg.valid()) {
-            desc_set->update_desc_set_texture(dfg.sampler, dfg.texture, 16);
-        }
-        auto sh_buf = cache.get_sh_buffer();
+        auto sh_buf = registry.get_sh_buffer();
         if (sh_buf) {
             desc_set->update_desc_set_buffer({sh_buf});
         }
     }
 
-    auto pbr_params_buf = cache.get_material_pbr_buffer(*material);
+    auto pbr_params_buf = registry.get_material_pbr_buffer(material.id);
     if (pbr_params_buf) {
         desc_set->update_desc_set_buffer({pbr_params_buf});
     }
@@ -252,42 +255,56 @@ void LightRenderer::try_init_uniform_buffers(rhi::RHI& rhi) {
 }
 
 UniformBufferObject LightRenderer::create_uniform_buffer_obj(const RenderFrameContext& ctx,
-            std::shared_ptr<sg::Node> node, std::shared_ptr<sg::Camera> camera) {
-    
-    glm::mat4 view = camera->get_view();
-    glm::mat4 proj = camera->get_projection();
+            const DrawItem& item) {
+    if (!ctx.world) {
+        return UniformBufferObject(item.world_mat, glm::mat4(1.0f), glm::mat4(1.0f),
+                                   glm::vec4(item.visibility, 0.0, 0.0, 0.0));
+    }
 
-    if (ctx.camera_info && node->is_jitter()) {
+    glm::mat4 view = ctx.world->camera.view_mat;
+    glm::mat4 proj = ctx.world->camera.proj_mat;
+
+    if (ctx.camera_info && item.jitter) {
         view = ctx.camera_info->view_mat;
         proj = ctx.camera_info->proj_mat;
     }
 
-    UniformBufferObject ubo(node->get_component<sg::Transform>()->get_world_matrix(),
-                                          view, proj,
-                                          glm::vec4(node->get_visibility(), 0.0, 0.0, 0.0));
+    UniformBufferObject ubo(item.world_mat, view, proj,
+                            glm::vec4(item.visibility, 0.0, 0.0, 0.0));
     return ubo;
 }
 
 std::shared_ptr<Pipeline> LightRenderer::get_pipeline(const RenderFrameContext& ctx,
-            std::shared_ptr<sg::Node> node,
+            const DrawItem& item,
             const LightInfo& light_info, rhi::SampleCount sample_count,
             uint32_t color_attachment_count, int cull_mode_override) {
-    std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-    core::LightInfo node_light_info = material->get_ability().enable_light ? light_info : core::LightInfo();
-    if (material->is_custom()) {
-        if (material->get_shader_desc().lit) {
+    if (!ctx.world || !ctx.pipeline_mgr) {
+        return nullptr;
+    }
+    const MaterialSnapshot* material_snapshot = ctx.world->find_material(item.material_id);
+    const MeshSnapshot* mesh_snapshot = ctx.world->find_mesh(item.mesh_id);
+    if (!material_snapshot || !material_snapshot->material ||
+        !mesh_snapshot || !mesh_snapshot->mesh) {
+        return nullptr;
+    }
+    std::shared_ptr<sg::Material> material = material_snapshot->material;
+    core::LightInfo node_light_info = material_snapshot->ability.enable_light
+        ? light_info : core::LightInfo();
+    if (material_snapshot->shader_desc.is_custom) {
+        if (material_snapshot->shader_desc.lit) {
             node_light_info.directional_light_count = kMaxDirectionalLights;
             node_light_info.point_light_count = kMaxPointLights;
             node_light_info.spot_light_count = kMaxSpotLights;
             node_light_info.environment_light_count =
-                (material->get_environment_enabled() && light_info.environment_light_count > 0) ? 1 : 0;
+                (material_snapshot->ability.enable_environment &&
+                 light_info.environment_light_count > 0) ? 1 : 0;
         }
         else {
             node_light_info = core::LightInfo{};
         }
     }
     auto pipeline = ctx.pipeline_mgr->get_pipeline(node_light_info, material,
-                                                                        node->get_mesh()->get_vtx_attrs(),
+                                                                        mesh_snapshot->mesh->get_vtx_attrs(),
                                                                         sample_count, color_attachment_count,
                                                                         cull_mode_override);
     return pipeline;
@@ -297,39 +314,24 @@ std::shared_ptr<Pipeline> LightRenderer::get_pipeline(const RenderFrameContext& 
 void LightRenderer::execute(const RenderFrameContext& ctx,
             FgRenderPass& renderpass, const PassResources& res) {
     (void)renderpass;
-    if (!ctx.scene || !ctx.cache || !ctx.rhi) {
+    if (!ctx.world || !ctx.registry || !ctx.rhi) {
         return;
     }
-    sg::Scene* scene = ctx.scene;
-    RenderCache& cache = *ctx.cache;
+    const RenderWorld& world = *ctx.world;
+    RenderResourceRegistry& registry = *ctx.registry;
     rhi::RHI& rhi = *ctx.rhi;
 
-    core::LightInfo light_info = scene->get_light_info();
-    auto tmp_nodes = scene->get_renderable_nodes();
-    std::vector<std::shared_ptr<sg::Node>> opaque_nodes;
-    std::vector<std::shared_ptr<sg::Node>> transparent_nodes;
-    for (auto node : tmp_nodes) {
-        if (node->is_transparent()) {
-            transparent_nodes.emplace_back(node);
-        }
-        else {
-            opaque_nodes.emplace_back(node);
-        }
-    }
-
-    std::shared_ptr<sg::PerspectiveCamera> camera = std::dynamic_pointer_cast<sg::PerspectiveCamera>(scene->get_active_camera());
-    if (!camera) {
+    const core::LightInfo& light_info = world.lights.info;
+    if (!world.camera.valid) {
         return;
     }
 
-    // camera->set_aspect_ratio(_viewport.width / (float)_viewport.height);
-
     if (_is_first_frame) {
-        _pre_proj_mat = camera->get_projection();
-        _pre_view_mat = camera->get_view();
+        _pre_proj_mat = world.camera.proj_mat;
+        _pre_view_mat = world.camera.view_mat;
         _is_first_frame = false;
     }
-    
+
     uint32_t active_idx = 0;
 
     rhi::SampleCount sample_count = res.render_target
@@ -339,12 +341,14 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
             ? res.render_target->get_color_attachment_count()
             : 1;
 
-    auto render_mesh = [&](std::shared_ptr<Pipeline> pipeline, std::shared_ptr<sg::Node> node, uint16_t instance_count, std::shared_ptr<core::DescriptorSet> desc_set) {
-        auto mesh = node->get_mesh();
-        if (!mesh) {
+    auto render_mesh = [&](std::shared_ptr<Pipeline> pipeline, const DrawItem& item,
+                           uint16_t instance_count,
+                           std::shared_ptr<core::DescriptorSet> desc_set) {
+        if (!pipeline) {
             return;
         }
-        auto primitive = cache.get_render_primitive(*node);
+        auto draw_info = registry.get_mesh_draw_info(item.mesh_id);
+        auto& primitive = draw_info.primitive;
         if (primitive.vtx_bufs.empty() || !primitive.idx_buf) {
             return;
         }
@@ -356,45 +360,42 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
         if (desc_set) {
             primitive.desc_set = desc_set->get_rhi_desc_set();
         }
-        rhi.draw(pipeline->get_rhi_pipeline(), primitive, 0, mesh->get_indice_count(), instance_count);
+        rhi.draw(pipeline->get_rhi_pipeline(), primitive, 0,
+                 draw_info.index_count, instance_count);
     };
 
-
-    auto render_nodes = [&, this](const std::vector<std::shared_ptr<sg::Node>>& input_nodes,
+    auto render_nodes = [&, this](const std::vector<const DrawItem*>& input_items,
                                   int cull_mode_override = -1) {
 
-        std::vector<std::vector<std::shared_ptr<sg::Node>>> node_arrs;
-        std::map<std::shared_ptr<sg::Mesh>, std::map<std::shared_ptr<sg::Material>, uint16_t >> nodes_map;
-        std::vector<std::vector<std::shared_ptr<sg::Node>>> buf_nodes_arr;
-        for (uint32_t i = 0; i < input_nodes.size(); i++) {
-            auto node = input_nodes[i];
-            if (!node->is_visible()) {
+        std::vector<std::vector<const DrawItem*>> node_arrs;
+        std::unordered_map<uint64_t, std::unordered_map<uint64_t, uint16_t>> nodes_map;
+        std::vector<std::vector<const DrawItem*>> buf_nodes_arr;
+        for (uint32_t i = 0; i < input_items.size(); i++) {
+            const DrawItem* item = input_items[i];
+            if (!item || !item->visible) {
                 continue;
             }
             // 半透明节点不使用instance 渲染优化
-            if (node->is_transparent()) {
-                node_arrs.emplace_back(std::vector<std::shared_ptr<sg::Node>>({node}));
+            if (item->transparent) {
+                node_arrs.emplace_back(std::vector<const DrawItem*>({item}));
                 continue;
             }
-            auto mesh = node->get_mesh();
-            auto mat = node->get_component<sg::Material>();
-            if (nodes_map.find(mesh) == nodes_map.end()) {
-                nodes_map.insert({mesh, std::map<std::shared_ptr<sg::Material>, uint16_t>()});
+            auto& mesh_map = nodes_map[item->mesh_id];
+            auto it = mesh_map.find(item->material_id);
+            if (it == mesh_map.end()) {
+                const uint16_t idx = static_cast<uint16_t>(buf_nodes_arr.size());
+                mesh_map.insert({item->material_id, idx});
+                buf_nodes_arr.emplace_back(std::vector<const DrawItem*>());
+                it = mesh_map.find(item->material_id);
             }
-
-            if (nodes_map[mesh].find(mat) == nodes_map[mesh].end()) {
-                nodes_map[mesh].insert({mat, buf_nodes_arr.size()});
-                buf_nodes_arr.emplace_back(std::vector<std::shared_ptr<sg::Node>>());
-            }
-            uint16_t idx = nodes_map[mesh][mat];
-            buf_nodes_arr[idx].emplace_back(node);
+            buf_nodes_arr[it->second].emplace_back(item);
         }
 
         for (uint16_t idx = 0; idx < buf_nodes_arr.size(); idx++) {
 
-            const std::vector <std::shared_ptr<sg::Node>> &buf_node_arr = buf_nodes_arr[idx];
+            const std::vector<const DrawItem*>& buf_node_arr = buf_nodes_arr[idx];
             if (buf_node_arr.size() < MAX_UNIFORM_BUFFER_OBJECT_COUNT) {
-                node_arrs.emplace_back(std::move(buf_node_arr));
+                node_arrs.emplace_back(buf_node_arr);
                 continue;
             }
             uint16_t start_idx = 0;
@@ -402,11 +403,11 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                 uint16_t end_idx = start_idx + MAX_UNIFORM_BUFFER_OBJECT_COUNT;
                 if (end_idx < buf_node_arr.size()) {
                     node_arrs.emplace_back(
-                            std::vector < std::shared_ptr < sg::Node >> (buf_node_arr.begin() + start_idx,
+                            std::vector<const DrawItem*>(buf_node_arr.begin() + start_idx,
                                     buf_node_arr.begin() + end_idx));
                 } else {
                     node_arrs.emplace_back(
-                            std::vector < std::shared_ptr < sg::Node >> (buf_node_arr.begin() + start_idx,
+                            std::vector<const DrawItem*>(buf_node_arr.begin() + start_idx,
                                     buf_node_arr.end()));
                     break;
                 }
@@ -416,89 +417,100 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
 
         for (uint16_t i = 0; i < node_arrs.size(); i++) {
 
-            auto node = node_arrs[i][0];
-            std::shared_ptr<sg::Material> material = node->get_component<sg::Material>();
-            auto pipeline = get_pipeline(ctx, node, light_info, sample_count, color_attachment_count,
-                                         cull_mode_override);
-            std::shared_ptr<core::DescriptorSet> desc_set = cache.get_descriptor_set(*node, *pipeline);
+            const DrawItem* first_item = node_arrs[i][0];
+            const MaterialSnapshot* material_snapshot =
+                world.find_material(first_item->material_id);
+            if (!material_snapshot) {
+                continue;
+            }
+            auto pipeline = get_pipeline(ctx, *first_item, light_info, sample_count,
+                                         color_attachment_count, cull_mode_override);
+            if (!pipeline) {
+                continue;
+            }
+            std::shared_ptr<core::DescriptorSet> desc_set =
+                registry.get_descriptor_set(first_item->node_id, *pipeline);
 
-            std::shared_ptr<sg::Texture> tex_diffuse = material->get_tex(sg::TEXTURE_TYPE_DIFFUSE);
-            if (tex_diffuse) {
-                auto texture = cache.get_texture(tex_diffuse.get());
+            if (material_snapshot->diffuse_texture.id) {
+                auto texture = registry.get_texture(material_snapshot->diffuse_texture.id);
                 if (texture.valid()) {
                     desc_set->update_desc_set_texture(texture.sampler, texture.texture, 10);
                 }
             }
 
-            auto fragment_uniform_buf = cache.get_material_fragment_buffer(*material);
+            auto fragment_uniform_buf =
+                registry.get_material_fragment_buffer(material_snapshot->id);
             if (fragment_uniform_buf) {
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{fragment_uniform_buf});
+                desc_set->update_desc_set_buffer(
+                    std::vector<std::shared_ptr<core::UniformBuffer>>{fragment_uniform_buf});
             }
 
-            auto skin = node->get_component<sg::Skin>();
-            if (material->get_skin_enabled() && skin) {
-                auto palette_matrices_buf = cache.get_skin_palette_buffer(*skin);
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{palette_matrices_buf}, 1);
+            if (material_snapshot->ability.enable_skin && first_item->skin_id != 0) {
+                auto palette_matrices_buf =
+                    registry.get_skin_palette_buffer(first_item->skin_id);
+                if (palette_matrices_buf) {
+                    desc_set->update_desc_set_buffer(
+                        std::vector<std::shared_ptr<core::UniformBuffer>>{palette_matrices_buf}, 1);
+                }
             }
 
-            try_update_light_data(node, ctx, desc_set);
+            try_update_light_data(world, *first_item, *material_snapshot, ctx, desc_set);
 
             for (uint16_t j = 0; j < node_arrs[i].size(); j++) {
+                const DrawItem* item = node_arrs[i][j];
 
                 VelocityUniformBufferObject velocity_uniform_buf_obj;
-                glm::mat4 world_mat = node_arrs[i][j]->get_component<sg::Transform>()->get_world_matrix();
-                velocity_uniform_buf_obj.current_world_view_proj_mat = camera->get_projection() * camera->get_view() * world_mat;
-                velocity_uniform_buf_obj.pre_world_view_proj_mat = _pre_proj_mat * _pre_view_mat * node_arrs[i][j]->get_pre_world_mat();
+                const glm::mat4 pre_world_mat =
+                    registry.get_node_pre_world_mat(item->node_id, item->world_mat);
+                velocity_uniform_buf_obj.current_world_view_proj_mat =
+                    world.camera.proj_mat * world.camera.view_mat * item->world_mat;
+                velocity_uniform_buf_obj.pre_world_view_proj_mat =
+                    _pre_proj_mat * _pre_view_mat * pre_world_mat;
                 _velocity_uniform_buf->set_active_element(active_idx);
-                _velocity_uniform_buf->update((const uint8_t*) &velocity_uniform_buf_obj, 
+                _velocity_uniform_buf->update((const uint8_t*) &velocity_uniform_buf_obj,
                             sizeof(core::VelocityUniformBufferObject), 0, false);
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{_velocity_uniform_buf}, 1, j);            
+                desc_set->update_desc_set_buffer(
+                    std::vector<std::shared_ptr<core::UniformBuffer>>{_velocity_uniform_buf}, 1, j);
 
-                auto node_ubo = cache.get_node_uniform_buffer(*node_arrs[i][j]);
-                auto ubo = create_uniform_buffer_obj(ctx, node_arrs[i][j], camera);
+                auto node_ubo = registry.get_node_uniform_buffer(item->node_id);
+                auto ubo = create_uniform_buffer_obj(ctx, *item);
                 node_ubo->update((const uint8_t*) &ubo, sizeof(core::UniformBufferObject), 0, false);
-                desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{node_ubo}, 1, j);
+                desc_set->update_desc_set_buffer(
+                    std::vector<std::shared_ptr<core::UniformBuffer>>{node_ubo}, 1, j);
                 ++active_idx;
             }
         }
 
-
         for (uint16_t i = 0; i < node_arrs.size(); i++) {
 
-            auto node = node_arrs[i][0];
-            auto pipeline = get_pipeline(ctx, node, light_info, sample_count, color_attachment_count,
-                                         cull_mode_override);
-            uint16_t instance_count = node_arrs[i].size();
-            auto desc_set = cache.get_descriptor_set(*node, *pipeline);
-            render_mesh(pipeline, node, instance_count, desc_set);
+            const DrawItem* first_item = node_arrs[i][0];
+            auto pipeline = get_pipeline(ctx, *first_item, light_info, sample_count,
+                                         color_attachment_count, cull_mode_override);
+            if (!pipeline) {
+                continue;
+            }
+            uint16_t instance_count = static_cast<uint16_t>(node_arrs[i].size());
+            auto desc_set = registry.get_descriptor_set(first_item->node_id, *pipeline);
+            render_mesh(pipeline, *first_item, instance_count, desc_set);
         }
-
 
     };
 
-    //vkCmdSetViewport(cmd_buf->get(), 0, 1, &_viewport);
-
-
-    render_nodes(opaque_nodes);
-    render_nodes(transparent_nodes, 2);
-
-    std::vector<std::shared_ptr<sg::Node>> double_side_transparent_nodes;
-    for (auto node : transparent_nodes) {
-        if (!node->get_component<sg::Material>()) {
-            continue;
+    auto to_ptr_list = [](const std::vector<DrawItem>& items) {
+        std::vector<const DrawItem*> pointers;
+        pointers.reserve(items.size());
+        for (const auto& item : items) {
+            pointers.push_back(&item);
         }
-        if (node->get_rendering_side() == sg::RENDERING_DOUBLE_SIDE) {
-            double_side_transparent_nodes.emplace_back(node);
-        }
-    }
-    render_nodes(double_side_transparent_nodes, 1);
+        return pointers;
+    };
 
-    _pre_proj_mat = camera->get_projection();
-    _pre_view_mat = camera->get_view();
+    render_nodes(to_ptr_list(world.opaque_items));
+    render_nodes(to_ptr_list(world.transparent_items), 2);
+    render_nodes(to_ptr_list(world.double_sided_transparent_items), 1);
 
-    for (auto node : tmp_nodes) {
-        node->set_pre_world_mat(node->get_component<sg::Transform>()->get_world_matrix());
-    }
+    _pre_proj_mat = world.camera.proj_mat;
+    _pre_view_mat = world.camera.view_mat;
 }
 
 CreatePipelineFunc LightRenderer::get_pipeline_creator() const {
@@ -508,4 +520,3 @@ CreatePipelineFunc LightRenderer::get_pipeline_creator() const {
 
     return cp;
 }
-

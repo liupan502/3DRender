@@ -11,11 +11,9 @@
 #include <rhi/rhi.h>
 
 namespace zr {
-    namespace sg {
-        class Scene;
-    }
     namespace core {
-        class RenderCache;
+        class RenderWorld;
+        class RenderResourceRegistry;
         struct CameraInfo;
 
         class RenderGraph {
@@ -46,9 +44,11 @@ namespace zr {
             }
             bool contains_tex_res(const std::string& name) const;
 
-            void execute(sg::Scene& scene, RenderCache& cache,
+            void execute(const RenderWorld& world, RenderResourceRegistry& registry,
                          const CameraInfo* camera_info = nullptr,
-                         uint32_t frame_id = 0);
+                         uint32_t frame_id = 0,
+                         const rhi::Viewport& output_viewport = {},
+                         rhi::RenderTargetRef output_target = nullptr);
 
             inline bool need_bake() const {
                 return _need_bake;

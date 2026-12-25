@@ -307,6 +307,7 @@ void Node::set_is_transparent(bool is_transparent) {
         return ;
     }
     mat->set_transparent_enabled(is_transparent);
+    bump_version();
 }
 
 void Node::update_pre_world_mat() {
@@ -321,5 +322,9 @@ bool Node::is_jitter() {
 }
             
 void Node::set_is_jitter(bool is_jitter) {
-    get_component<Material>()->set_is_jitter(is_jitter);
+    auto mat = get_component<Material>();
+    if (mat) {
+        mat->set_is_jitter(is_jitter);
+    }
+    bump_version();
 } 

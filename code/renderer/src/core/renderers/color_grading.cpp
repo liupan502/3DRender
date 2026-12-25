@@ -92,8 +92,8 @@ void ColorGradingRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderP
         state.descriptor_set->update_desc_set_texture(state.sampler, res.input_textures[1], 1);
     }
 
-    if (_color_grading_tex && ctx.cache) {
-        auto texture = ctx.cache->upload_texture(*_color_grading_tex);
+    if (_color_grading_tex && ctx.registry) {
+        auto texture = ctx.registry->upload_texture(*_color_grading_tex);
         if (texture.valid()) {
             state.descriptor_set->update_desc_set_texture(texture.sampler, texture.texture, 2);
         }

@@ -189,7 +189,7 @@ namespace zr
             /// shaders. Built-in materials follow exactly the same rules as any
             /// custom .mat material, they are just authored by the engine.
             void apply_builtin_shader(bool lit);
-            inline std::vector<MaterialTextureSlot>& get_custom_textures() { return _shader_desc.textures; };
+            inline std::vector<MaterialTextureSlot>& get_custom_textures() { bump_version(); return _shader_desc.textures; };
             inline const std::vector<MaterialTextureSlot>& get_custom_textures() const { return _shader_desc.textures; };
 
             /// Serialized custom parameter block (same bytes uploaded to the GPU).
@@ -210,10 +210,11 @@ namespace zr
             void set_pbr_params(PbrParams params);
             inline const std::map<TextureType, std::shared_ptr<Texture>>& get_textures() const { return _texs; }
             inline const FragmentUniformBufferObject& get_fragment_uniform_data() const { return _frag_uniform_buf_obj; }
-            inline PbrParams &get_pbr_params() { return _pbr_params; };
+            inline PbrParams &get_pbr_params() { bump_version(); return _pbr_params; };
 
             inline void set_is_jitter(bool is_jitter) { 
                 _frag_uniform_buf_obj.jitter_info.x = is_jitter ? 1.0 : 0.0; 
+                bump_version();
             };
             inline bool is_jitter() const { 
                 return _frag_uniform_buf_obj.jitter_info.x > 0.0; 
@@ -225,6 +226,7 @@ namespace zr
             inline void set_emissive_color(glm::vec4 emissive_color)
             {
                 _frag_uniform_buf_obj.emissive_color = emissive_color;
+                bump_version();
             }
 
             inline glm::vec4 get_emissive_color() const

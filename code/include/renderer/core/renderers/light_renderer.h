@@ -4,11 +4,6 @@
 
 namespace zr{
 
-namespace sg{
-    class Camera;
-    class Node;
-};
-
 namespace core {
     
     class UniformBuffer;
@@ -28,11 +23,10 @@ namespace core {
 
         protected:
         UniformBufferObject create_uniform_buffer_obj(const RenderFrameContext& ctx,
-                        std::shared_ptr<sg::Node> node,
-                        std::shared_ptr<sg::Camera> camera);
+                        const DrawItem& item);
 
         std::shared_ptr<Pipeline> get_pipeline(const RenderFrameContext& ctx,
-                        std::shared_ptr<sg::Node> node, const LightInfo& light_info,
+                        const DrawItem& item, const LightInfo& light_info,
                         rhi::SampleCount sample_count, uint32_t color_attachment_count,
                         int cull_mode_override = -1);
 
@@ -47,7 +41,9 @@ namespace core {
 
         void try_init_uniform_buffers(rhi::RHI& rhi);
 
-        void try_update_light_data(std::shared_ptr<sg::Node> node, const RenderFrameContext& ctx,
+        void try_update_light_data(const RenderWorld& world, const DrawItem& item,
+                                    const MaterialSnapshot& material_snapshot,
+                                    const RenderFrameContext& ctx,
                                     std::shared_ptr<core::DescriptorSet> desc_set);
     };
 };

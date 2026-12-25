@@ -20,16 +20,19 @@ Transform::Transform(Node* node) : Component(node, "transform"){
 
 void Transform::set_translation(const glm::vec3& translation) {
     _translation = translation;
+    bump_version();
     invalidate_world_matrix();
 }
 
 void Transform::set_scale(const glm::vec3& scale) {
     _scale = scale;
+    bump_version();
     invalidate_world_matrix();
 }
 
 void Transform::set_rotation(const glm::quat& rotation) {
     _rotation = rotation;
+    bump_version();
     invalidate_world_matrix();
 }
 

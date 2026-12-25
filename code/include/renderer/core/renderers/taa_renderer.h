@@ -42,7 +42,7 @@ namespace zr{
             protected:
             virtual void prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass, const PassResources& res) override;
             void update_weights();
-            void update_reproject_mat(sg::Scene* scene);
+            void update_reproject_mat(const RenderWorld* world);
             private:
                 static const glm::vec2 sHaltonSamples[16];
                 TaaInfo _taa_info;

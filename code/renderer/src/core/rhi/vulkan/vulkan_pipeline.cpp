@@ -157,8 +157,12 @@ VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint3
 
     if (_vk_pipeline != VK_NULL_HANDLE) {
         auto device = _context->get_device();
-        vkDestroyPipeline(device->get_device(), _vk_pipeline, nullptr);
+        const VkDevice vk_device = device->get_device();
+        const VkPipeline old_pipeline = _vk_pipeline;
         _vk_pipeline = VK_NULL_HANDLE;
+        _context->defer_release([vk_device, old_pipeline]() {
+            vkDestroyPipeline(vk_device, old_pipeline, nullptr);
+        });
     }
 
     _cached_render_pass = render_pass;

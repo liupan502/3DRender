@@ -34,12 +34,12 @@ namespace zr {
             virtual ~Mesh() = default;
 
             inline uint32_t get_indice_count() const { return _indice_count; }
-            inline void set_indice_count(uint32_t indice_count) { _indice_count = indice_count; }
+            inline void set_indice_count(uint32_t indice_count) { _indice_count = indice_count; bump_version(); }
             inline rhi::IndexFormat get_index_format() const { return _index_format; }
-            inline void set_index_format(rhi::IndexFormat format) { _index_format = format; }
+            inline void set_index_format(rhi::IndexFormat format) { _index_format = format; bump_version(); }
 
             Mesh(Node* node) : Component(node) {}
-            inline void set_vtx_attrs(const std::vector<std::vector<VertexAttribute>>& vtx_attrs) { _vtx_attrs = vtx_attrs; }
+            inline void set_vtx_attrs(const std::vector<std::vector<VertexAttribute>>& vtx_attrs) { _vtx_attrs = vtx_attrs; bump_version(); }
             inline const std::vector<std::vector<VertexAttribute>>& get_vtx_attrs() const { return _vtx_attrs; }
 
         protected:
@@ -57,8 +57,8 @@ namespace zr {
 
         public:
             StaticMesh(Node* node) : Mesh(node) {}
-            inline void add_vtx_mesh_buffer(MeshBuffer vtx_mesh_buffer) { _vtx_mesh_buffers.emplace_back(vtx_mesh_buffer); }
-            inline void set_indice_mesh_buffer(MeshBuffer indice_mesh_buffer) { _indice_mesh_buffer = indice_mesh_buffer; }
+            inline void add_vtx_mesh_buffer(MeshBuffer vtx_mesh_buffer) { _vtx_mesh_buffers.emplace_back(vtx_mesh_buffer); bump_version(); }
+            inline void set_indice_mesh_buffer(MeshBuffer indice_mesh_buffer) { _indice_mesh_buffer = indice_mesh_buffer; bump_version(); }
             inline const std::vector<MeshBuffer>& get_vtx_mesh_buffers() const { return _vtx_mesh_buffers; }
             inline const MeshBuffer& get_indice_mesh_buffer() const { return _indice_mesh_buffer; }
 
@@ -96,13 +96,13 @@ namespace zr {
                     _is_dirty(true) {}
             inline const std::vector<Vertex>& get_vertices() const { return _vertices; }
             inline const std::vector<Triangle>& get_triangles() const { return _triangles; }
-            inline std::vector<Vertex>& get_vertices() { return _vertices; }
-            inline std::vector<Triangle>& get_triangles() { return _triangles; }
+            inline std::vector<Vertex>& get_vertices() { bump_version(); return _vertices; }
+            inline std::vector<Triangle>& get_triangles() { bump_version(); return _triangles; }
             void reset();
             void set_tri_size(uint16_t tri_size);
             inline uint32_t get_tri_size() const { return _tri_size; }
             inline bool is_dirty() const { return _is_dirty; }
-            inline void mark_uploaded() { _is_dirty = false; _has_uploaded = true; }
+            inline void mark_uploaded() { _is_dirty = false; _has_uploaded = true; bump_version(); }
 
         protected:
             uint16_t _tri_size;

@@ -12,6 +12,7 @@ std::type_index Mesh::get_type() const {
 
 void DynamicMesh::set_tri_size(uint16_t tri_size) {
     _tri_size = tri_size;
+    bump_version();
 }
 
 void DynamicMesh::reset() {
@@ -19,6 +20,7 @@ void DynamicMesh::reset() {
     _triangles.clear();
     _indice_count = 0;
     _is_dirty = true;
+    bump_version();
 }
 
 void DynamicMesh::Vertex::set_data(const float *data, uint32_t data_len) {
