@@ -6,23 +6,23 @@
 namespace rhi {
 namespace vulkan {
 
-VkBufferUsageFlagBits VulkanBuffer::buffer_usage_to_vk(BufferUsageFlags usage) {
-    VkBufferUsageFlagBits vk_usage = static_cast<VkBufferUsageFlagBits>(0);
+VkBufferUsageFlags VulkanBuffer::buffer_usage_to_vk(BufferUsageFlags usage) {
+    VkBufferUsageFlags vk_usage = 0;
 
     if (usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::VertexBuffer))
-        vk_usage = static_cast<VkBufferUsageFlagBits>(vk_usage | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        vk_usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     if (usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::IndexBuffer))
-        vk_usage = static_cast<VkBufferUsageFlagBits>(vk_usage | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        vk_usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     if (usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::UniformBuffer))
-        vk_usage = static_cast<VkBufferUsageFlagBits>(vk_usage | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        vk_usage |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
     if (usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::StorageBuffer))
-        vk_usage = static_cast<VkBufferUsageFlagBits>(vk_usage | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        vk_usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     if (usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::IndirectBuffer))
-        vk_usage = static_cast<VkBufferUsageFlagBits>(vk_usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+        vk_usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     if (usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::CopySrc))
-        vk_usage = static_cast<VkBufferUsageFlagBits>(vk_usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        vk_usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::CopyDst))
-        vk_usage = static_cast<VkBufferUsageFlagBits>(vk_usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        vk_usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
     return vk_usage;
 }
@@ -31,117 +31,136 @@ VulkanBuffer::VulkanBuffer(std::shared_ptr<zr::RenderContext> context,
                            const BufferCreateInfo& create_info)
     : _context(context) {
     _create_info = create_info;
+    _usage_flags = create_info.usage;
     _is_valid = true;
 
-    VkBufferUsageFlagBits vk_usage = buffer_usage_to_vk(create_info.usage);
-    create_handles(create_info.size, vk_usage);
+    const bool static_flag =
+        (create_info.usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::Static)) != 0;
+    const bool dynamic_flag =
+        (create_info.usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::Dynamic)) != 0;
+    const bool uniform_flag =
+        (create_info.usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::UniformBuffer)) != 0;
+    const bool host_flag =
+        (create_info.usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::HostVisible)) != 0;
+    _readback =
+        (create_info.usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::Readback)) != 0;
+    _staging =
+        (create_info.usage & static_cast<BufferUsageFlags>(BufferUsageFlagBit::Staging)) != 0;
 
-    if (_is_valid) {
-        init_device_memory(_size);
+    // Static buffers without explicit dynamic/host hints live in device-local
+    // memory and are populated through the upload manager. Legacy buffers
+    // without a Static hint retain the old mapped-memory behavior.
+    _host_visible = dynamic_flag || uniform_flag || host_flag ||
+                    _readback || _staging || !static_flag;
+
+    VkBufferUsageFlags vk_usage = buffer_usage_to_vk(create_info.usage);
+    if (!_host_visible) {
+        vk_usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     }
+    if (_readback) {
+        vk_usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    }
+    if (_staging) {
+        vk_usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    }
+    _vk_usage = vk_usage;
+
+    create_handles(create_info.size, vk_usage);
 }
 
 VulkanBuffer::~VulkanBuffer() {
     if (!_context || !_context->get_device()) {
         _vk_buffers.clear();
-        _vk_device_memory = VK_NULL_HANDLE;
+        _vma_alloc = VK_NULL_HANDLE;
         return;
     }
-    const VkDevice vk_device = _context->get_device()->get_device();
+    if (_mapped) {
+        unmap();
+    }
+    const VmaAllocator allocator = _context->get_device()->get_vma_allocator();
     auto buffers = std::move(_vk_buffers);
     _vk_buffers.clear();
-    const VkDeviceMemory memory = _vk_device_memory;
-    _vk_device_memory = VK_NULL_HANDLE;
-    _context->defer_release([vk_device, buffers = std::move(buffers), memory]() {
-        for (VkBuffer buffer : buffers) {
-            if (buffer != VK_NULL_HANDLE) {
-                vkDestroyBuffer(vk_device, buffer, nullptr);
+    const VmaAllocation allocation = _vma_alloc;
+    _vma_alloc = VK_NULL_HANDLE;
+    _context->defer_release([allocator, buffers = std::move(buffers), allocation]() {
+        if (buffers.empty()) {
+            if (allocation != VK_NULL_HANDLE) {
+                // Allocation without a buffer handle should not happen, but
+                // free what we can defensively.
+                vmaFreeMemory(allocator, allocation);
             }
+            return;
         }
-        if (memory != VK_NULL_HANDLE) {
-            vkFreeMemory(vk_device, memory, nullptr);
+        for (VkBuffer buffer : buffers) {
+            if (buffer != VK_NULL_HANDLE || allocation != VK_NULL_HANDLE) {
+                vmaDestroyBuffer(allocator, buffer, allocation);
+            }
         }
     });
 }
 
 VkBuffer VulkanBuffer::get() const {
-    return _vk_buffers[0];
+    return _vk_buffers.empty() ? VK_NULL_HANDLE : _vk_buffers[0];
 }
 
-void VulkanBuffer::create_handles(VkDeviceSize size, VkBufferUsageFlagBits usage) {
+void VulkanBuffer::create_handles(VkDeviceSize size, VkBufferUsageFlags usage) {
     auto device = _context->get_device();
-    std::vector<uint32_t> queue_family_indices{device->get_graphic_queue_family_idx()};
-    VkBufferCreateInfo ci = get_create_info(size, usage, queue_family_indices);
-    VkBuffer vk_buf = VK_NULL_HANDLE;
-    VkResult ret = vkCreateBuffer(device->get_device(), &ci, nullptr, &vk_buf);
+    const VkDevice vk_device = device->get_device();
+    const VmaAllocator allocator = device->get_vma_allocator();
 
-    if (ret != VK_SUCCESS) {
-        _is_valid = false;
+    std::vector<uint32_t> queue_family_indices;
+    bool concurrent = false;
+    if (device->has_dedicated_transfer_queue() &&
+        (usage & (VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)) != 0) {
+        queue_family_indices.push_back(device->get_graphic_queue_family_idx());
+        queue_family_indices.push_back(device->get_transfer_queue_family_idx());
+        concurrent = true;
     }
-    _vk_buffers.emplace_back(vk_buf);
-}
 
-VkBufferCreateInfo VulkanBuffer::get_create_info(VkDeviceSize size,
-                                                  VkBufferUsageFlagBits usage,
-                                                  const std::vector<uint32_t>& queue_family_indices) {
     VkBufferCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     ci.usage = usage;
-    ci.size = size;
-    ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ci.queueFamilyIndexCount = static_cast<uint32_t>(queue_family_indices.size());
-    ci.pQueueFamilyIndices = queue_family_indices.data();
-    return ci;
-}
+    ci.size = size > 0 ? size : 1;
+    ci.sharingMode = concurrent ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+    ci.queueFamilyIndexCount = concurrent
+        ? static_cast<uint32_t>(queue_family_indices.size()) : 0;
+    ci.pQueueFamilyIndices = concurrent ? queue_family_indices.data() : nullptr;
 
-VkMemoryRequirements VulkanBuffer::fetch_mem_req(VkBuffer vk_buf) {
-    VkMemoryRequirements mem_req;
-    vkGetBufferMemoryRequirements(_context->get_device()->get_device(), vk_buf, &mem_req);
-    return mem_req;
-}
-
-bool VulkanBuffer::alloc_mem(VkDeviceSize size, uint32_t memory_type_bits) {
-    auto device = _context->get_device();
-    VkMemoryAllocateInfo allocate_info{};
-    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocate_info.pNext = nullptr;
-    allocate_info.allocationSize = size;
-    device->map_memory_type_to_idx(memory_type_bits,
-                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                   &allocate_info.memoryTypeIndex);
-    VkResult ret = vkAllocateMemory(device->get_device(), &allocate_info,
-                                    nullptr, &_vk_device_memory);
-    return ret == VK_SUCCESS;
-}
-
-bool VulkanBuffer::bind_mem(VkBuffer vk_buf, uint32_t offset) {
-    VkResult ret = vkBindBufferMemory(_context->get_device()->get_device(),
-                                      vk_buf, _vk_device_memory, offset);
-    return ret == VK_SUCCESS;
-}
-
-bool VulkanBuffer::init_device_memory(VkDeviceSize size) {
-    VkMemoryRequirements mem_req = fetch_mem_req(_vk_buffers[0]);
-    _size = mem_req.size;
-
-    if (!alloc_mem(_size, mem_req.memoryTypeBits)) {
-        return false;
+    VmaAllocationCreateInfo alloc_ci{};
+    alloc_ci.usage = _host_visible ? VMA_MEMORY_USAGE_AUTO
+                                   : VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    if (_host_visible) {
+        if (_readback) {
+            alloc_ci.flags |= VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+        } else {
+            alloc_ci.flags |= VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+        }
     }
 
-    if (!bind_mem(_vk_buffers[0], 0)) {
-        return false;
+    VkBuffer vk_buf = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    VmaAllocationInfo allocation_info{};
+    VkResult ret = vmaCreateBuffer(allocator, &ci, &alloc_ci,
+                                   &vk_buf, &allocation, &allocation_info);
+    if (ret != VK_SUCCESS) {
+        _is_valid = false;
+        return;
     }
-
-    return true;
+    _vk_buffers.emplace_back(vk_buf);
+    _vma_alloc = allocation;
+    _size = size;
+    (void)vk_device;
 }
 
 bool VulkanBuffer::map() {
     if (_mapped) {
         return true;
     }
-    VkResult ret = vkMapMemory(_context->get_device()->get_device(),
-                               _vk_device_memory, 0, _size, 0, &_mapped_addr);
+    if (!_host_visible || !_vma_alloc || !_context || !_context->get_device()) {
+        return false;
+    }
+    auto device = _context->get_device();
+    VkResult ret = vmaMapMemory(device->get_vma_allocator(), _vma_alloc, &_mapped_addr);
     if (ret == VK_SUCCESS) {
         _mapped = true;
     }
@@ -152,14 +171,38 @@ void VulkanBuffer::unmap() {
     if (!_mapped) {
         return;
     }
-    vkUnmapMemory(_context->get_device()->get_device(), _vk_device_memory);
+    if (_context && _context->get_device() && _vma_alloc) {
+        vmaUnmapMemory(_context->get_device()->get_vma_allocator(), _vma_alloc);
+    }
     _mapped = false;
     _mapped_addr = nullptr;
 }
 
+void VulkanBuffer::flush_range(size_t offset, size_t size) {
+    if (!_context || !_context->get_device() || !_vma_alloc || size == 0) {
+        return;
+    }
+    vmaFlushAllocation(_context->get_device()->get_vma_allocator(), _vma_alloc,
+                       offset, size);
+}
+
 void VulkanBuffer::update(const uint8_t* data, size_t size, size_t offset, bool do_unmap) {
-    map();
-    memcpy(static_cast<char*>(_mapped_addr) + offset, data, size);
+    if (!data || size == 0 || !_host_visible) {
+        return;
+    }
+    if (!map()) {
+        return;
+    }
+    const size_t copy_size = (offset + size <= static_cast<size_t>(_size))
+        ? size : (offset < static_cast<size_t>(_size) ? static_cast<size_t>(_size) - offset : 0);
+    if (copy_size == 0) {
+        if (do_unmap) {
+            unmap();
+        }
+        return;
+    }
+    memcpy(static_cast<char*>(_mapped_addr) + offset, data, copy_size);
+    flush_range(offset, copy_size);
     if (do_unmap) {
         unmap();
     }

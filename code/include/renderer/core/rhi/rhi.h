@@ -51,11 +51,22 @@ namespace rhi
         virtual BufferRef create_buffer(const BufferCreateInfo& info) = 0;
 
         virtual void update_buffer(BufferRef buf, void* data, uint32_t len, uint32_t offset) = 0;
+        /// Queue a buffer update on the batched upload path. Host-visible
+        /// buffers are updated immediately; device-local buffers are staged
+        /// and copied on the next upload flush.
+        virtual void queue_update_buffer(BufferRef buf, const void* data,
+            uint32_t len, uint32_t offset) = 0;
 
         virtual TextureRef create_texture(const TextureCreateInfo& info) = 0;
 
         virtual void update_texture(TextureRef tex, void* data, uint32_t len,
             uint32_t base_layer, uint32_t mip_level, bool generated_mip_map) = 0;
+        /// Queue a texture upload on the batched upload path.
+        virtual void queue_update_texture(TextureRef tex, const void* data, uint32_t len,
+            uint32_t base_layer, uint32_t mip_level, bool generated_mip_map) = 0;
+        /// Flush all queued uploads. When `wait` is true this is a synchronous
+        /// compatibility barrier that waits for the upload work to complete.
+        virtual void flush_uploads(bool wait) = 0;
 
         virtual SampleStateRef create_sample_state(const SampleStateCreateInfo& info) = 0;
         

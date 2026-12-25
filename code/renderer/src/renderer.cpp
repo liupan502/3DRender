@@ -221,6 +221,7 @@ FrameResult Renderer::render(engine::View& view) {
     }
 
     _impl->registry->prepare(_impl->render_world);
+    _impl->rhi->flush_uploads(false);
 
     rhi::Viewport output_viewport{};
     if (requested_viewport.width > 0 && requested_viewport.height > 0) {

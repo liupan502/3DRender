@@ -59,6 +59,10 @@ namespace zr{
         void submit(VkQueue queue, VkCommandBuffer cmd_buf, VkSemaphore wait_semaphore,
                    VkPipelineStageFlags wait_stage, VkFence fence,
                    VkSemaphore signal_semaphore = VK_NULL_HANDLE);
+        void submit(VkQueue queue, VkCommandBuffer cmd_buf,
+                   const std::vector<VkSemaphore>& wait_semaphores,
+                   const std::vector<VkPipelineStageFlags>& wait_stages,
+                   VkFence fence, VkSemaphore signal_semaphore = VK_NULL_HANDLE);
 
         // Deferred GPU resource destruction: retire at least two frame sequences
         // later, so both in-flight slots are guaranteed finished before release.

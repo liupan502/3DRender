@@ -166,7 +166,12 @@ uint32_t UniformBuffer::current_buffer_index() const {
 
 void UniformBuffer::update(const uint8_t* data, size_t size, 
             size_t offset, bool do_unmap) {
-    _rhi->update_buffer(_hw_buffers[current_buffer_index()], (void*)data, size, offset);
+    if (!_rhi) {
+        return;
+    }
+    _rhi->queue_update_buffer(_hw_buffers[current_buffer_index()],
+                              data, static_cast<uint32_t>(size),
+                              static_cast<uint32_t>(offset));
 }
 
 void UniformBuffer::create_handles(uint32_t size) {

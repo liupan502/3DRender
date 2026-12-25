@@ -1,5 +1,6 @@
 #pragma once
 #include "rhi/rhi.h"
+#include <rhi/vulkan/vulkan_upload_manager.h>
 #include <render_context.h>
 #include <memory>
 #include <map>
@@ -74,11 +75,16 @@ namespace rhi {
         BufferRef create_buffer(const BufferCreateInfo& info) override;
 
         void update_buffer(BufferRef buf, void* data, uint32_t len, uint32_t offset) override;
+        void queue_update_buffer(BufferRef buf, const void* data,
+            uint32_t len, uint32_t offset) override;
 
         TextureRef create_texture(const TextureCreateInfo& info) override;
 
         void update_texture(TextureRef tex, void* data, uint32_t len, 
             uint32_t base_layer, uint32_t mip_level, bool generated_mip_map) override;
+        void queue_update_texture(TextureRef tex, const void* data, uint32_t len,
+            uint32_t base_layer, uint32_t mip_level, bool generated_mip_map) override;
+        void flush_uploads(bool wait) override;
 
         SampleStateRef create_sample_state(const SampleStateCreateInfo& info) override;
     
@@ -125,6 +131,7 @@ namespace rhi {
         VkRenderPass get_or_create_render_pass(const RenderTargetCreateInfo& rt_ci);
 
         std::shared_ptr<zr::RenderContext> _context;
+        std::unique_ptr<vulkan::VulkanUploadManager> _upload_manager;
         std::vector<FrameSync> _frame_syncs;
         std::vector<VkSemaphore> _render_finished_semaphores;
         std::shared_ptr<zr::core::CommandBuffer> _cmd_buf{nullptr};

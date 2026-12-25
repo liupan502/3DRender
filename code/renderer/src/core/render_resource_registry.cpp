@@ -217,10 +217,11 @@ struct RenderResourceRegistry::Impl {
         if (index_buffer.ptr && index_buffer.len > 0) {
             rhi::BufferCreateInfo ci;
             ci.size = index_buffer.len;
-            ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::IndexBuffer);
+            ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::IndexBuffer) |
+                       static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::Static);
             state.index_buffer = rhi.create_buffer(ci);
-            rhi.update_buffer(state.index_buffer,
-                const_cast<char*>(index_buffer.ptr), index_buffer.len, 0);
+            rhi.queue_update_buffer(state.index_buffer,
+                index_buffer.ptr, index_buffer.len, 0);
         }
 
         for (const auto& mesh_buffer : mesh.get_vtx_mesh_buffers()) {
@@ -230,10 +231,11 @@ struct RenderResourceRegistry::Impl {
             }
             rhi::BufferCreateInfo ci;
             ci.size = mesh_buffer.len;
-            ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::VertexBuffer);
+            ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::VertexBuffer) |
+                       static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::Static);
             auto vertex_buffer = rhi.create_buffer(ci);
-            rhi.update_buffer(vertex_buffer,
-                const_cast<char*>(mesh_buffer.ptr), mesh_buffer.len, 0);
+            rhi.queue_update_buffer(vertex_buffer,
+                mesh_buffer.ptr, mesh_buffer.len, 0);
             state.vertex_buffers.emplace_back(vertex_buffer);
         }
 
@@ -266,12 +268,14 @@ struct RenderResourceRegistry::Impl {
         if (recreate) {
             rhi::BufferCreateInfo index_ci;
             index_ci.size = static_cast<uint32_t>(sizeof(DynamicMesh::Triangle)) * capacity;
-            index_ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::IndexBuffer);
+            index_ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::IndexBuffer) |
+                             static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::Dynamic);
             state.index_buffer = rhi.create_buffer(index_ci);
 
             rhi::BufferCreateInfo vertex_ci;
             vertex_ci.size = vertex_size * capacity * 3;
-            vertex_ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::VertexBuffer);
+            vertex_ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::VertexBuffer) |
+                              static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::Dynamic);
             state.vertex_buffers.clear();
             state.vertex_buffers.emplace_back(rhi.create_buffer(vertex_ci));
             state.vertex_capacity = capacity;
@@ -282,8 +286,8 @@ struct RenderResourceRegistry::Impl {
         if (state.index_buffer) {
             const uint32_t index_size =
                 static_cast<uint32_t>(sizeof(DynamicMesh::Triangle)) * triangle_count;
-            rhi.update_buffer(state.index_buffer,
-                const_cast<DynamicMesh::Triangle*>(triangles.data()), index_size, 0);
+            rhi.queue_update_buffer(state.index_buffer,
+                triangles.data(), index_size, 0);
         }
 
         if (!state.vertex_buffers.empty() && state.vertex_buffers[0]) {
@@ -292,7 +296,7 @@ struct RenderResourceRegistry::Impl {
                 std::memcpy(staging.data() + i * vertex_size,
                             vertices[i].get_data(), vertex_size);
             }
-            rhi.update_buffer(state.vertex_buffers[0], staging.data(),
+            rhi.queue_update_buffer(state.vertex_buffers[0], staging.data(),
                 static_cast<uint32_t>(staging.size()), 0);
         }
 
@@ -474,18 +478,18 @@ struct RenderResourceRegistry::Impl {
                         dst_offset += size * image.com;
                     }
                     if (auto_blit && i == 0) {
-                        rhi.update_texture(state.texture, face_buffer.data(), face_size,
+                        rhi.queue_update_texture(state.texture, face_buffer.data(), face_size,
                             face, 0, true);
                     } else {
-                        rhi.update_texture(state.texture, face_buffer.data(), face_size,
+                        rhi.queue_update_texture(state.texture, face_buffer.data(), face_size,
                             static_cast<uint32_t>(i), face, false);
                     }
                 }
             } else if (auto_blit && i == 0) {
-                rhi.update_texture(state.texture, image.ptr, image.data_len,
+                rhi.queue_update_texture(state.texture, image.ptr, image.data_len,
                     image.layer_idx, 0, true);
             } else {
-                rhi.update_texture(state.texture, image.ptr, image.data_len,
+                rhi.queue_update_texture(state.texture, image.ptr, image.data_len,
                     image.layer_idx, image.mipmap_level, auto_blit);
             }
         }

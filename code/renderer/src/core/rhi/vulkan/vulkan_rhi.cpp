@@ -5,6 +5,7 @@
 #include <rhi/vulkan/vulkan_pipeline.h>
 #include <rhi/vulkan/vulkan_render_target.h>
 #include <rhi/vulkan/vulkan_descriptor.h>
+#include <rhi/vulkan/vulkan_upload_manager.h>
 #include <core/device.h>
 #include <core/vk_common.h>
 #include <core/command_pool.h>
@@ -297,6 +298,9 @@ bool VulkanRHI::begin_frame() {
     _cmd_buf = sync.cmd_buf;
     _cmd_buf->reset();
     _cmd_buf->begin();
+    if (_upload_manager) {
+        _upload_manager->begin_frame(slot, _cmd_buf->get());
+    }
     _frame_active = true;
     return true;
 }
@@ -304,6 +308,12 @@ bool VulkanRHI::begin_frame() {
 void VulkanRHI::end_frame() {
     if (!_frame_active || !_cmd_buf || !_context || !_context->get_device()) {
         return;
+    }
+
+    // Record/flush any uploads queued during the frame (for example lazily
+    // created pass textures) before closing the graphics command buffer.
+    if (_upload_manager) {
+        _upload_manager->flush_uploads(false);
     }
 
     _cmd_buf->end();
@@ -318,10 +328,26 @@ void VulkanRHI::end_frame() {
         signal_semaphore = _render_finished_semaphores[_current_image_index];
     }
 
+    std::vector<VkSemaphore> wait_semaphores;
+    std::vector<VkPipelineStageFlags> wait_stages;
+    wait_semaphores.push_back(sync.image_available);
+    wait_stages.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    if (_upload_manager) {
+        std::vector<VkSemaphore> upload_semaphores;
+        _upload_manager->frame_wait_semaphores(slot, upload_semaphores);
+        for (VkSemaphore semaphore : upload_semaphores) {
+            wait_semaphores.push_back(semaphore);
+            wait_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        }
+    }
+
     _context->submit(device->get_cmd_queue()->get(), _cmd_buf->get(),
-                     sync.image_available, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                     wait_semaphores, wait_stages,
                      sync.in_flight, signal_semaphore);
 
+    if (_upload_manager) {
+        _upload_manager->end_frame(slot);
+    }
     _frame_active = false;
     _cmd_buf = nullptr;
     ++_frame_sequence;
@@ -370,7 +396,11 @@ void VulkanRHI::transition_texture(TextureRef texture,
             src_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
             break;
         default:
-            src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+            // Swapchain present transitions must wait for image acquisition,
+            // which is synchronized at COLOR_ATTACHMENT_OUTPUT by end_frame.
+            src_stage = (new_layout == TextureLayout::Present)
+                ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
             break;
     }
     switch (new_layout) {
@@ -421,6 +451,8 @@ void VulkanRHI::init(const void* window)
     (void)window;
 #endif
     create_frame_sync();
+    _upload_manager = std::make_unique<vulkan::VulkanUploadManager>(_context);
+    _upload_manager->init();
     auto swapchain = _context->get_swapchain();
     if (swapchain && swapchain->valid()) {
         create_render_finished_semaphores(static_cast<uint32_t>(swapchain->len()));
@@ -438,6 +470,10 @@ void VulkanRHI::destroy()
     if (_context && _context->get_device()) {
         vkDeviceWaitIdle(_context->get_device()->get_device());
         _context->flush_retired();
+        if (_upload_manager) {
+            _upload_manager->destroy();
+            _upload_manager.reset();
+        }
         destroy_render_finished_semaphores();
         destroy_frame_sync();
         const VkDevice device = _context->get_device()->get_device();
@@ -462,7 +498,31 @@ BufferRef VulkanRHI::create_buffer(const BufferCreateInfo& info)
 void VulkanRHI::update_buffer(BufferRef buf, void* data, uint32_t len, uint32_t offset)
 {
     auto vk_buf = std::static_pointer_cast<vulkan::VulkanBuffer>(buf);
-    vk_buf->update(static_cast<const uint8_t*>(data), len, offset);
+    if (!vk_buf) {
+        return;
+    }
+    if (vk_buf->is_host_visible() || !_upload_manager) {
+        vk_buf->update(static_cast<const uint8_t*>(data), len, offset);
+        return;
+    }
+    _upload_manager->queue_buffer_upload(buf, data, len, offset);
+    _upload_manager->flush_uploads(true);
+}
+
+void VulkanRHI::queue_update_buffer(BufferRef buf, const void* data,
+                                    uint32_t len, uint32_t offset)
+{
+    if (!buf) {
+        return;
+    }
+    if (_upload_manager) {
+        _upload_manager->queue_buffer_upload(buf, data, len, offset);
+        return;
+    }
+    auto vk_buf = std::static_pointer_cast<vulkan::VulkanBuffer>(buf);
+    if (vk_buf && vk_buf->is_host_visible()) {
+        vk_buf->update(static_cast<const uint8_t*>(data), len, offset);
+    }
 }
 
 TextureRef VulkanRHI::create_texture(const TextureCreateInfo& info)
@@ -473,9 +533,29 @@ TextureRef VulkanRHI::create_texture(const TextureCreateInfo& info)
 void VulkanRHI::update_texture(TextureRef tex, void* data, uint32_t len, 
             uint32_t base_layer, uint32_t mip_level, bool generated_mip_map)
 {
-    auto vk_tex = std::static_pointer_cast<vulkan::VulkanTexture>(tex);
-    vk_tex->update_data(static_cast<unsigned char*>(data), 
-        len, base_layer, mip_level, generated_mip_map);
+    if (!tex || !_upload_manager) {
+        return;
+    }
+    _upload_manager->queue_texture_upload(tex, data, len, base_layer,
+                                          mip_level, generated_mip_map);
+    _upload_manager->flush_uploads(true);
+}
+
+void VulkanRHI::queue_update_texture(TextureRef tex, const void* data, uint32_t len,
+            uint32_t base_layer, uint32_t mip_level, bool generated_mip_map)
+{
+    if (!tex || !_upload_manager) {
+        return;
+    }
+    _upload_manager->queue_texture_upload(tex, data, len, base_layer,
+                                          mip_level, generated_mip_map);
+}
+
+void VulkanRHI::flush_uploads(bool wait)
+{
+    if (_upload_manager) {
+        _upload_manager->flush_uploads(wait);
+    }
 }
 
 SampleStateRef VulkanRHI::create_sample_state(const SampleStateCreateInfo& info)

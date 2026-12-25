@@ -17,6 +17,10 @@ namespace zr{
             Queue(VkQueue vk_queue) : _vk_queue(vk_queue) {
 
             }
+            Queue(VkQueue vk_queue, uint32_t family_idx, uint32_t idx = 0)
+                : _vk_queue(vk_queue), _family_idx(family_idx), _idx(idx) {
+            }
+            inline void set_family_idx(uint32_t family_idx) { _family_idx = family_idx; }
             void submit_cmd(std::shared_ptr<CommandBuffer> cmd_buf);
             // inline std::shared_ptr<Device> get_device() const { return _device;};
             inline uint32_t get_family_idx() const { return _family_idx;};

@@ -55,20 +55,22 @@ void QuadRenderer::prepare(const RenderFrameContext& ctx, FgRenderPass& renderpa
         rhi::BufferCreateInfo bufferInfo{};
         bufferInfo.size = size;
         bufferInfo.stride = 0;
-        bufferInfo.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::VertexBuffer);
+        bufferInfo.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::VertexBuffer) |
+                           static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::Static);
         _quad_rhi_buf = ctx.rhi->create_buffer(bufferInfo);
         float data[6] = {-1.0f, -3.0f, -1.0f, 1.0f, 3.0f, 1.0f};
-        ctx.rhi->update_buffer(_quad_rhi_buf, data, size, 0);
+        ctx.rhi->queue_update_buffer(_quad_rhi_buf, data, size, 0);
     }
 
     if (!_quad_rhi_idx_buf) {
         rhi::BufferCreateInfo idx_ci{};
         idx_ci.size = 3 * sizeof(uint16_t);
         idx_ci.stride = 0;
-        idx_ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::IndexBuffer);
+        idx_ci.usage = static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::IndexBuffer) |
+                       static_cast<rhi::BufferUsageFlags>(rhi::BufferUsageFlagBit::Static);
         _quad_rhi_idx_buf = ctx.rhi->create_buffer(idx_ci);
         uint16_t idx_data[3] = {0, 1, 2};
-        ctx.rhi->update_buffer(_quad_rhi_idx_buf, idx_data, sizeof(idx_data), 0);
+        ctx.rhi->queue_update_buffer(_quad_rhi_idx_buf, idx_data, sizeof(idx_data), 0);
     }
 
     prepare_desc(ctx, renderpass, res);

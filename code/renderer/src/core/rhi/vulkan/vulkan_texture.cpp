@@ -4,6 +4,7 @@
 #include <core/vk_common.h>
 #include <core/command_pool.h>
 #include <core/command_buffer.h>
+#include <algorithm>
 
 #include <rhi/vulkan/vulkan_buffer.h>
 
@@ -97,6 +98,18 @@ void VulkanTexture::create_image() {
     ci.samples = _sample_count;
     ci.usage = _vk_usage;
     ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    ci.queueFamilyIndexCount = 0;
+    ci.pQueueFamilyIndices = nullptr;
+
+    std::vector<uint32_t> queue_family_indices;
+    if (device->has_dedicated_transfer_queue() &&
+        (_vk_usage & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) != 0) {
+        queue_family_indices.push_back(device->get_graphic_queue_family_idx());
+        queue_family_indices.push_back(device->get_transfer_queue_family_idx());
+        ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
+        ci.queueFamilyIndexCount = static_cast<uint32_t>(queue_family_indices.size());
+        ci.pQueueFamilyIndices = queue_family_indices.data();
+    }
 
     if (_create_info.type == TextureType::TextureCube ||
         _create_info.type == TextureType::TextureCubeArray) {
@@ -298,9 +311,9 @@ void VulkanTexture::set_layout(VkCommandBuffer cmd_buf,
 
 void VulkanTexture::transition_image_layout_internal(
         VkFormat fmt, VkImageLayout old_layout, VkImageLayout new_layout,
-        std::shared_ptr<zr::core::CommandBuffer> cmd_buf,
+        VkCommandBuffer cmd_buf,
         uint16_t base_mip_level, uint16_t mip_level_count,
-        uint8_t base_layer, uint16_t layer_count) {
+        uint8_t base_layer, uint16_t layer_count, bool transfer_only_queue) {
 
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -320,9 +333,19 @@ void VulkanTexture::transition_image_layout_internal(
 
     if (old_layout == VK_IMAGE_LAYOUT_UNDEFINED &&
         new_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-        barrier.srcAccessMask = 0;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        src_pipe_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        if (transfer_only_queue) {
+            // Transfer-safe batches only contain first-time uploads; still
+            // order back-to-back transfer writes within the command buffer.
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            src_pipe_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        } else {
+            // Graphics fallback can overwrite an image/subresource that may
+            // still be read or written by an earlier submission.
+            barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT |
+                                    VK_ACCESS_MEMORY_WRITE_BIT;
+            src_pipe_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        }
         dst_pipe_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     } else if (old_layout == VK_IMAGE_LAYOUT_UNDEFINED &&
                new_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
@@ -339,9 +362,10 @@ void VulkanTexture::transition_image_layout_internal(
     } else if (old_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
                new_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.dstAccessMask = transfer_only_queue ? 0 : VK_ACCESS_SHADER_READ_BIT;
         src_pipe_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dst_pipe_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dst_pipe_stage = transfer_only_queue ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT
+                                             : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     } else if (old_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
                new_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -351,27 +375,28 @@ void VulkanTexture::transition_image_layout_internal(
     } else if (old_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL &&
                new_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.dstAccessMask = transfer_only_queue ? 0 : VK_ACCESS_SHADER_READ_BIT;
         src_pipe_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        dst_pipe_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dst_pipe_stage = transfer_only_queue ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT
+                                             : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     }
 
-    vkCmdPipelineBarrier(cmd_buf->get(), src_pipe_stage, dst_pipe_stage, 0,
+    vkCmdPipelineBarrier(cmd_buf, src_pipe_stage, dst_pipe_stage, 0,
                          0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 void VulkanTexture::copy_buffer_to_image(
-        VkBuffer buf, std::shared_ptr<zr::core::CommandBuffer> cmd_buf,
+        VkBuffer buf, VkCommandBuffer cmd_buf,
         std::vector<VkBufferImageCopy> regions) {
-    vkCmdCopyBufferToImage(cmd_buf->get(), buf, _vk_image,
+    vkCmdCopyBufferToImage(cmd_buf, buf, _vk_image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            regions.size(), regions.data());
 }
 
 VkBufferImageCopy VulkanTexture::create_buffer_image_copy(
-        uint8_t mip_level, uint8_t base_layer) const {
+        uint8_t mip_level, uint8_t base_layer, VkDeviceSize buffer_offset) const {
     VkBufferImageCopy region{};
-    region.bufferOffset = 0;
+    region.bufferOffset = buffer_offset;
     region.bufferRowLength = 0;
     region.bufferImageHeight = 0;
     region.imageSubresource.aspectMask = format_to_aspect_mask(_vk_format);
@@ -386,19 +411,16 @@ VkBufferImageCopy VulkanTexture::create_buffer_image_copy(
     return region;
 }
 
-void VulkanTexture::update_data(unsigned char* data, uint32_t size,
-                                uint8_t base_layer, uint8_t mip_level, 
-                                bool generated_mip_map) {
-    auto device = _context->get_device();
-    auto fmt = get_vk_format();
-    
-    BufferCreateInfo ci;
-    ci.size = size;
-    ci.usage = rhi::BufferUsageFlagBit::CopySrc | 0;
-    auto stage_buf = std::make_shared<VulkanBuffer>(_context, ci);
-    stage_buf->update(data, size);
-    
-    struct BlitParams{
+void VulkanTexture::record_upload(VkCommandBuffer cmd_buf,
+                                  VkBuffer staging_buffer,
+                                  VkDeviceSize staging_offset,
+                                  uint8_t base_layer,
+                                  uint8_t mip_level,
+                                  bool generated_mip_map,
+                                  bool transfer_only_queue) {
+    const VkFormat fmt = get_vk_format();
+
+    struct BlitParams {
         uint16_t base_layer;
         uint16_t mip_level;
         uint16_t width;
@@ -407,10 +429,10 @@ void VulkanTexture::update_data(unsigned char* data, uint32_t size,
     };
 
     VkImageLayout final_layout = get_final_layout();
-    auto blit = [this, final_layout](VkImage src_vk_image,
-                 const BlitParams& src_blit_params, 
-                 const BlitParams& dst_blit_params,
-                 std::shared_ptr<zr::core::CommandBuffer> cmd_buf) {
+    auto blit = [this, final_layout, transfer_only_queue](
+                    const BlitParams& src_blit_params,
+                    const BlitParams& dst_blit_params,
+                    VkCommandBuffer cmd) {
         VkImageBlit vk_image_blit{};
 
         vk_image_blit.srcSubresource.layerCount = 1;
@@ -436,55 +458,64 @@ void VulkanTexture::update_data(unsigned char* data, uint32_t size,
         vk_image_blit.dstOffsets[1].z = 1;
 
         transition_image_layout_internal(get_vk_format(), VK_IMAGE_LAYOUT_UNDEFINED,
-                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cmd_buf, dst_blit_params.mip_level, 1,
-                                     vk_image_blit.dstSubresource.baseArrayLayer, 1);
-        vkCmdBlitImage(cmd_buf->get(), _vk_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    _vk_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &vk_image_blit, VK_FILTER_LINEAR);
+                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cmd,
+                            dst_blit_params.mip_level, 1,
+                            vk_image_blit.dstSubresource.baseArrayLayer, 1,
+                            transfer_only_queue);
+        vkCmdBlitImage(cmd, _vk_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    _vk_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                    &vk_image_blit, VK_FILTER_LINEAR);
         transition_image_layout_internal(get_vk_format(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cmd_buf, dst_blit_params.mip_level, 1,
-                                     vk_image_blit.dstSubresource.baseArrayLayer, 1);
-        // 源 mip 已使用完毕，立即转为最终布局
+                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cmd,
+                            dst_blit_params.mip_level, 1,
+                            vk_image_blit.dstSubresource.baseArrayLayer, 1,
+                            transfer_only_queue);
+        // Source mip is no longer needed; move it to its final layout.
         transition_image_layout_internal(get_vk_format(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                            final_layout, cmd_buf, src_blit_params.mip_level, 1,
-                                     vk_image_blit.srcSubresource.baseArrayLayer, 1);
+                            final_layout, cmd, src_blit_params.mip_level, 1,
+                            vk_image_blit.srcSubresource.baseArrayLayer, 1,
+                            transfer_only_queue);
     };
 
-    int width = _create_info.width;
-    int height = _create_info.height;
+    const int width = static_cast<int>(_extent.width);
+    const int height = static_cast<int>(_extent.height);
 
     int num = 0;
-    if (generated_mip_map) {
+    if (generated_mip_map && _create_info.mip_num > mip_level) {
         num = _create_info.mip_num - mip_level - 1;
     }
-    auto fn = [&](std::shared_ptr<zr::core::CommandBuffer> cmd_buf) {
-        transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_UNDEFINED,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cmd_buf, mip_level, 1, base_layer, 1);
-        auto region = create_buffer_image_copy(mip_level, base_layer);
-        copy_buffer_to_image(stage_buf->get(), cmd_buf, {region});
 
-        if (num > 0) {
-            // base mip 作为第一级 blit 的源
-            transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cmd_buf, mip_level, 1, base_layer, 1);
+    transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cmd_buf, mip_level, 1,
+            base_layer, 1, transfer_only_queue);
+    auto region = create_buffer_image_copy(mip_level, base_layer, staging_offset);
+    copy_buffer_to_image(staging_buffer, cmd_buf, {region});
 
-            for (int i = 0; i < num; ++i) {
-                int src_idx = i + mip_level;
-                int dst_idx = src_idx + 1;
-                BlitParams src_blit_params{base_layer, (uint16_t)(src_idx), (uint16_t)(width >> (src_idx)), (uint16_t)(height >> (src_idx)), 1};
-                BlitParams dst_blit_params{base_layer, (uint16_t)(dst_idx), (uint16_t)(width >> (dst_idx)), (uint16_t)(height >> (dst_idx)), 1};
-                blit(_vk_image, src_blit_params, dst_blit_params, cmd_buf);
-            }
+    if (num > 0) {
+        transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cmd_buf, mip_level, 1,
+                base_layer, 1, transfer_only_queue);
 
-            // 最后一个 mip 只作过目的、仍在 TRANSFER_SRC，转为最终布局
-            transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    final_layout, cmd_buf, (uint16_t)(mip_level + num), 1, base_layer, 1);
-        } else {
-            transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    final_layout, cmd_buf, mip_level, 1, base_layer, 1);
+        for (int i = 0; i < num; ++i) {
+            int src_idx = i + mip_level;
+            int dst_idx = src_idx + 1;
+            const uint16_t src_w = static_cast<uint16_t>(std::max(1, width >> src_idx));
+            const uint16_t src_h = static_cast<uint16_t>(std::max(1, height >> src_idx));
+            const uint16_t dst_w = static_cast<uint16_t>(std::max(1, width >> dst_idx));
+            const uint16_t dst_h = static_cast<uint16_t>(std::max(1, height >> dst_idx));
+            BlitParams src_blit_params{base_layer, static_cast<uint16_t>(src_idx), src_w, src_h, 1};
+            BlitParams dst_blit_params{base_layer, static_cast<uint16_t>(dst_idx), dst_w, dst_h, 1};
+            blit(src_blit_params, dst_blit_params, cmd_buf);
         }
-    };
-    device->get_cmd_pool()->execute_single_cmd(fn);
-    
+
+        transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                final_layout, cmd_buf, static_cast<uint16_t>(mip_level + num), 1,
+                base_layer, 1, transfer_only_queue);
+    } else {
+        transition_image_layout_internal(fmt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                final_layout, cmd_buf, mip_level, 1, base_layer, 1,
+                transfer_only_queue);
+    }
 }
 
 void VulkanTexture::transition_image_layout(VkFormat fmt,
@@ -493,7 +524,7 @@ void VulkanTexture::transition_image_layout(VkFormat fmt,
     auto device = _context->get_device();
     auto fn = [&](std::shared_ptr<zr::core::CommandBuffer> cmd_buf) {
         transition_image_layout_internal(fmt, old_layout, new_layout,
-                cmd_buf, base_mip_level, mip_level_count, 0, 1);
+                cmd_buf->get(), base_mip_level, mip_level_count, 0, 1, false);
     };
     device->get_cmd_pool()->execute_single_cmd(fn);
 }

@@ -246,12 +246,29 @@ void RenderContext::flush_retired() {
 void RenderContext::submit(VkQueue queue, VkCommandBuffer cmd_buf, VkSemaphore wait_semaphore,
                           VkPipelineStageFlags wait_stage, VkFence fence,
                           VkSemaphore signal_semaphore) {
+    std::vector<VkSemaphore> wait_semaphores;
+    std::vector<VkPipelineStageFlags> wait_stages;
+    if (wait_semaphore != VK_NULL_HANDLE) {
+        wait_semaphores.push_back(wait_semaphore);
+        wait_stages.push_back(wait_stage);
+    }
+    submit(queue, cmd_buf, wait_semaphores, wait_stages, fence, signal_semaphore);
+}
+
+void RenderContext::submit(VkQueue queue, VkCommandBuffer cmd_buf,
+                          const std::vector<VkSemaphore>& wait_semaphores,
+                          const std::vector<VkPipelineStageFlags>& wait_stages,
+                          VkFence fence, VkSemaphore signal_semaphore) {
+    std::vector<VkPipelineStageFlags> stages = wait_stages;
+    if (stages.size() < wait_semaphores.size()) {
+        stages.resize(wait_semaphores.size(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+    }
     VkSubmitInfo submit_info{};
     submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit_info.pNext = nullptr;
-    submit_info.waitSemaphoreCount = wait_semaphore != VK_NULL_HANDLE ? 1u : 0u;
-    submit_info.pWaitSemaphores = wait_semaphore != VK_NULL_HANDLE ? &wait_semaphore : nullptr;
-    submit_info.pWaitDstStageMask = &wait_stage;
+    submit_info.waitSemaphoreCount = static_cast<uint32_t>(wait_semaphores.size());
+    submit_info.pWaitSemaphores = wait_semaphores.empty() ? nullptr : wait_semaphores.data();
+    submit_info.pWaitDstStageMask = stages.empty() ? nullptr : stages.data();
     submit_info.commandBufferCount = 1;
     submit_info.pCommandBuffers = &cmd_buf;
     submit_info.signalSemaphoreCount = signal_semaphore != VK_NULL_HANDLE ? 1u : 0u;

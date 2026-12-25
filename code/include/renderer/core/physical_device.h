@@ -28,6 +28,11 @@ namespace zr {
             const std::vector<const char*>& enabled_extensions() const;
 
             inline const uint32_t&  get_graphic_queue_family_idx() const { return _graphic_queue_family_idx;};
+            inline uint32_t get_transfer_queue_family_idx() const {
+                return _has_dedicated_transfer_queue ? _transfer_queue_family_idx
+                                                     : _graphic_queue_family_idx;
+            }
+            inline bool has_dedicated_transfer_queue() const { return _has_dedicated_transfer_queue; }
             inline VkPhysicalDevice get() const { return _vk_physical_device; };
             inline const VkPhysicalDeviceProperties& get_properties() const { return _vk_physical_device_properties;};
             inline Instance* get_instance() const { return _instance; };
@@ -39,6 +44,8 @@ namespace zr {
             std::vector<std::shared_ptr<Device>> _devices;
             VkPhysicalDevice _vk_physical_device;
             uint32_t _graphic_queue_family_idx{0};
+            uint32_t _transfer_queue_family_idx{0};
+            bool _has_dedicated_transfer_queue{false};
             Instance* _instance;
             VkPhysicalDeviceProperties _vk_physical_device_properties{};
             std::vector<VkSurfaceFormatKHR> _formats;

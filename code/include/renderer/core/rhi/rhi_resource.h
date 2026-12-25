@@ -104,7 +104,14 @@ namespace rhi {
         Dynamic = 1u << 7,
         ShaderResource = 1u << 8,
         CopySrc = 1u << 9,
-        CopyDst = 1u << 10
+        CopyDst = 1u << 10,
+        // Memory placement hints. Static (without host hints) maps to
+        // device-local memory, HostVisible/Dynamic/UniformBuffer map to
+        // persistently mappable memory, Readback maps to host-readable memory
+        // and Staging maps to a mappable transfer-source buffer.
+        HostVisible = 1u << 11,
+        Readback = 1u << 12,
+        Staging = 1u << 13
     };
     using BufferUsageFlags = uint32_t;
 

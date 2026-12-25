@@ -26,8 +26,14 @@ namespace zr{
 
             const VkPhysicalDeviceProperties& get_physical_properties() const;
             uint32_t  get_graphic_queue_family_idx() const;
+            bool has_dedicated_transfer_queue() const;
+            uint32_t get_transfer_queue_family_idx() const;
+            uint32_t get_upload_queue_family_idx() const;
 
             inline std::shared_ptr<Queue> get_cmd_queue() { return _queue;};
+            inline std::shared_ptr<Queue> get_transfer_queue() {
+                return _transfer_queue ? _transfer_queue : _queue;
+            }
 
             inline std::shared_ptr<CommandPool> get_cmd_pool() {return _cmd_pool;};
             inline void set_cmd_pool(std::shared_ptr<CommandPool> cmd_pool) { _cmd_pool = cmd_pool;};
@@ -45,6 +51,9 @@ namespace zr{
             VkDevice _vk_device;
             std::vector<VkExtensionProperties> _extension_properties;
             std::shared_ptr<Queue> _queue;
+            std::shared_ptr<Queue> _transfer_queue;
+            uint32_t _transfer_queue_family_idx{0};
+            bool _has_dedicated_transfer_queue{false};
             std::shared_ptr<CommandPool> _cmd_pool;
             // std::weak_ptr<DescriptorPool> _desc_pool;
             VmaAllocator _allocator;

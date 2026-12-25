@@ -20,13 +20,24 @@ bool Device::map_memory_type_to_idx(uint32_t type_bits, VkFlags req_mask, uint32
 Device::Device(PhysicalDevice *physical_device) : _physical_device(physical_device), _allocator(nullptr){
     assert(physical_device);
 
-    VkDeviceQueueCreateInfo queue_ci = create_queue_create_info(
-            _physical_device->get_graphic_queue_family_idx());
+    _has_dedicated_transfer_queue = _physical_device->has_dedicated_transfer_queue();
+    _transfer_queue_family_idx = _physical_device->get_transfer_queue_family_idx();
+    const uint32_t graphic_family = _physical_device->get_graphic_queue_family_idx();
 
+    VkDeviceQueueCreateInfo queue_ci = create_queue_create_info(graphic_family);
+    VkDeviceQueueCreateInfo transfer_queue_ci{};
+    uint32_t queue_count = 1;
+    if (_has_dedicated_transfer_queue &&
+        _transfer_queue_family_idx != graphic_family) {
+        transfer_queue_ci = create_queue_create_info(_transfer_queue_family_idx);
+        queue_count = 2;
+    }
+
+    VkDeviceQueueCreateInfo queue_cis[2] = {queue_ci, transfer_queue_ci};
     VkDeviceCreateInfo device_ci{};
     device_ci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    device_ci.queueCreateInfoCount = 1;
-    device_ci.pQueueCreateInfos = &queue_ci;
+    device_ci.queueCreateInfoCount = queue_count;
+    device_ci.pQueueCreateInfos = queue_cis;
     device_ci.enabledLayerCount = 0;
     device_ci.ppEnabledLayerNames = nullptr;
     device_ci.enabledExtensionCount = 1;
@@ -38,7 +49,15 @@ Device::Device(PhysicalDevice *physical_device) : _physical_device(physical_devi
 
     VkQueue vk_queue;
     vkGetDeviceQueue(_vk_device, get_graphic_queue_family_idx(), 0, &vk_queue);
-    _queue = std::make_shared<Queue>(vk_queue);
+    _queue = std::make_shared<Queue>(vk_queue, get_graphic_queue_family_idx(), 0);
+
+    if (_has_dedicated_transfer_queue &&
+        _transfer_queue_family_idx != get_graphic_queue_family_idx()) {
+        VkQueue vk_transfer_queue = VK_NULL_HANDLE;
+        vkGetDeviceQueue(_vk_device, _transfer_queue_family_idx, 0, &vk_transfer_queue);
+        _transfer_queue = std::make_shared<Queue>(
+            vk_transfer_queue, _transfer_queue_family_idx, 0);
+    }
 
     VmaVulkanFunctions vulkanFunctions = {};
     vulkanFunctions.vkGetInstanceProcAddr = &vkGetInstanceProcAddr;
@@ -72,6 +91,19 @@ const VkPhysicalDeviceProperties& Device::get_physical_properties() const {
 
 uint32_t  Device::get_graphic_queue_family_idx() const {
     return _physical_device->get_graphic_queue_family_idx();
+}
+
+bool Device::has_dedicated_transfer_queue() const {
+    return _has_dedicated_transfer_queue;
+}
+
+uint32_t Device::get_transfer_queue_family_idx() const {
+    return _transfer_queue_family_idx;
+}
+
+uint32_t Device::get_upload_queue_family_idx() const {
+    return _has_dedicated_transfer_queue ? _transfer_queue_family_idx
+                                         : get_graphic_queue_family_idx();
 }
 
 Device::~Device() {

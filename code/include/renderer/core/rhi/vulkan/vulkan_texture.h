@@ -31,17 +31,26 @@ public:
     inline VkSampleCountFlagBits get_sample_count() const { return _sample_count; }
     inline VkImageSubresource get_subresource() const { return _subresource; }
     inline uint32_t get_array_layer_count() const { return _array_layer_count; }
+    inline uint16_t get_mip_num() const { return _create_info.mip_num; }
 
     void set_layout(VkCommandBuffer cmd_buf,
                     VkImageLayout old_layout, VkImageLayout new_layout,
                     VkPipelineStageFlags src_stages, VkPipelineStageFlags dst_stages);
 
-    void update_data(unsigned char* data, uint32_t size, uint8_t base_layer,
-                     uint8_t mip_level, bool generated_mip_map);
+    /// Record the transfer commands for one staged subresource upload into
+    /// `cmd_buf`. When `transfer_only_queue` is true the final layout barrier
+    /// targets the transfer pipe rather than fragment shader stages.
+    void record_upload(VkCommandBuffer cmd_buf, VkBuffer staging_buffer,
+                       VkDeviceSize staging_offset, uint8_t base_layer,
+                       uint8_t mip_level, bool generated_mip_map,
+                       bool transfer_only_queue);
 
     void transition_image_layout(VkFormat fmt,
                                  VkImageLayout old_layout, VkImageLayout new_layout,
                                  uint8_t base_mip_level = 0, uint8_t mip_level_count = 1);
+
+    inline uint64_t get_last_upload_serial() const { return _last_upload_serial; }
+    inline void set_last_upload_serial(uint64_t serial) { _last_upload_serial = serial; }
 
 private:
     void create_image();
@@ -54,14 +63,16 @@ private:
 
     void transition_image_layout_internal(VkFormat fmt,
                                           VkImageLayout old_layout, VkImageLayout new_layout,
-                                          std::shared_ptr<zr::core::CommandBuffer> cmd_buf,
+                                          VkCommandBuffer cmd_buf,
                                           uint16_t base_mip_level, uint16_t mip_level_count,
-                                          uint8_t base_layer, uint16_t layer_count);
+                                          uint8_t base_layer, uint16_t layer_count,
+                                          bool transfer_only_queue = false);
 
-    void copy_buffer_to_image(VkBuffer buf, std::shared_ptr<zr::core::CommandBuffer> cmd_buf,
+    void copy_buffer_to_image(VkBuffer buf, VkCommandBuffer cmd_buf,
                               std::vector<VkBufferImageCopy> regions);
 
-    VkBufferImageCopy create_buffer_image_copy(uint8_t mip_level, uint8_t base_layer) const;
+    VkBufferImageCopy create_buffer_image_copy(uint8_t mip_level, uint8_t base_layer,
+                                               VkDeviceSize buffer_offset = 0) const;
 
 private:
     std::shared_ptr<zr::RenderContext> _context;
@@ -78,6 +89,7 @@ private:
     VkImageSubresource _subresource{};
     uint32_t _array_layer_count{1};
     VkImageType _img_type{VK_IMAGE_TYPE_2D};
+    uint64_t _last_upload_serial{0};
 };
 
 class VulkanSampleState : public rhi::SampleState {

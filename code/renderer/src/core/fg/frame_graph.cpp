@@ -919,6 +919,9 @@ void RenderGraph::execute(const RenderWorld& world, RenderResourceRegistry& regi
 
         ctx.pipeline_mgr = pass->get_or_create_pipeline_manager(*_rhi).get();
         pass->prepare(res, ctx);
+        // Passes may create resources (for example lookup textures) during
+        // prepare; flush those uploads before recording the draw pass.
+        _rhi->flush_uploads(false);
 
         if (res.render_target) {
             rhi::RenderPassParams params{};

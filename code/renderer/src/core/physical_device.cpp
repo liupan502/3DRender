@@ -68,6 +68,24 @@ void PhysicalDevice::ensure_graphic_queue_family() {
             break;
         }
     }
+
+    // Prefer a dedicated transfer queue (a QUEUE_TRANSFER_BIT family that is
+    // not the graphics family) for asynchronous uploads.
+    _has_dedicated_transfer_queue = false;
+    _transfer_queue_family_idx = _graphic_queue_family_idx;
+    for (uint32_t idx = 0; idx < count; idx++) {
+        if (idx == _graphic_queue_family_idx) {
+            continue;
+        }
+        const VkQueueFlags flags = family_properties[idx].queueFlags;
+        if ((flags & VK_QUEUE_TRANSFER_BIT) &&
+            family_properties[idx].queueCount > 0 &&
+            (flags & VK_QUEUE_GRAPHICS_BIT) == 0) {
+            _transfer_queue_family_idx = idx;
+            _has_dedicated_transfer_queue = true;
+            break;
+        }
+    }
 }
 
 const std::vector<const char*>& PhysicalDevice::enabled_extensions() const {
