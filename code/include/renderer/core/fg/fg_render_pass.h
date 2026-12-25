@@ -14,7 +14,6 @@ namespace zr {
         class FgRenderTextureResource;
         class RenderGraph;
         class RenderPassModule;
-        class PipelineManager;
         class Pipeline;
         class DescriptorSet;
         struct RenderFrameContext;
@@ -82,8 +81,6 @@ namespace zr {
                 return _module;
             }
 
-            std::shared_ptr<PipelineManager> get_or_create_pipeline_manager(rhi::RHI& rhi);
-
             inline PassGpuState& gpu_state() {
                 return _gpu_state;
             }
@@ -112,7 +109,6 @@ namespace zr {
             std::vector<std::string> _resloved_outputs;
             std::vector<std::string> _texture_samples;
             std::shared_ptr<RenderPassModule> _module;
-            std::shared_ptr<PipelineManager> _pipeline_mgr;
             PassGpuState _gpu_state;
         };
     }

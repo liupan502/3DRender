@@ -1,6 +1,5 @@
 #include <core/fg/fg_render_pass.h>
 #include <core/fg/frame_graph.h>
-#include <core/pipeline_manager.h>
 #include <core/renderers/render_pass_module.h>
 #include <assert.h>
 #include <algorithm>
@@ -99,16 +98,7 @@ void FgRenderPass::execute(const PassResources& res, const RenderFrameContext& c
 
 void FgRenderPass::set_module(std::shared_ptr<RenderPassModule> module) {
     _module = std::move(module);
-    _pipeline_mgr.reset();
     _gpu_state = PassGpuState{};
-}
-
-std::shared_ptr<PipelineManager> FgRenderPass::get_or_create_pipeline_manager(rhi::RHI& rhi) {
-    if (!_pipeline_mgr && _module) {
-        _pipeline_mgr = std::make_shared<PipelineManager>(rhi);
-        _pipeline_mgr->set_pipeline_create(_module->get_pipeline_creator());
-    }
-    return _pipeline_mgr;
 }
 
 rhi::SampleCount FgRenderPass::get_sample_count() {

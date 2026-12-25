@@ -1,9 +1,12 @@
 #include <core/renderers/bloom.h>
 #include <core/fg/fg_render_pass.h>
+#include <core/pipeline_cache.h>
 #include <scenegraph/components/material.h>
 #include <core/buffer.h>
 #include <core/descriptor.h>
 #include <rhi/rhi.h>
+
+#include <cstring>
 
 using namespace zr::core;
 
@@ -33,44 +36,19 @@ void BloomDownSampleRenderer::declare_pass(FgRenderPass& renderpass, const PassD
     renderpass.add_texture_sample(sample_name);
 }
 
-CreatePipelineFunc BloomDownSampleRenderer::get_pipeline_creator() const {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) -> std::shared_ptr<Pipeline>{
-        std::map<std::string, std::string> shader_path_map;
-        shader_path_map.insert({"vert", "shaders/spv/quad.vert.spv"});
-        shader_path_map.insert({"frag", "shaders/spv/bloom_downsample.frag.spv"});
-
-        std::vector<rhi::DescriptorBindingInfo> binding_infos;
-
-        rhi::DescriptorBindingInfo binding_info_sample{};
-        binding_info_sample.binding_idx = 50;
-        binding_info_sample.desc_count = 1;
-        binding_info_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_sample);
-
-        rhi::DescriptorBindingInfo binding_info_params{};
-        binding_info_params.binding_idx = 51;
-        binding_info_params.desc_count = 1;
-        binding_info_params.desc_type = rhi::DescriptorType::DT_UNIFORM_BUFFER;
-        binding_info_params.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_params);
-
-        return std::make_shared<QuadPipeline>(rhi, feature, shader_path_map, binding_infos);
-    };
-    return cp;
-}
-
 void BloomDownSampleRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& renderpass,
                                            const PassResources& res) {
     auto& state = renderpass.gpu_state();
     if (!state.descriptor_set) {
-        state.pipeline = ctx.pipeline_mgr->get_pipeline(LightInfo(), nullptr,
-                                    std::vector<std::vector<sg::VertexAttribute>>(),
-                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
-                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
-        state.descriptor_set = state.pipeline->get_available_desc_set();
-
-        _param_uniform_buf = std::make_shared<UniformBuffer>(*ctx.rhi, 51, sizeof(Parameters));
+        state.pipeline = acquire_pipeline(
+            ctx, res, "bloom_downsample", "shaders/spv/bloom_downsample.frag.spv",
+            shader_layouts::bloom_downsample());
+        if (state.pipeline) {
+            state.descriptor_set = state.pipeline->get_available_desc_set();
+        }
+    }
+    if (!state.descriptor_set) {
+        return;
     }
 
     if (!res.input_textures.empty()) {
@@ -80,11 +58,15 @@ void BloomDownSampleRenderer::prepare_desc(const RenderFrameContext& ctx, FgRend
             sampler_ci.address_v = rhi::SAM_CLAMP_EDGE;
             state.sampler = ctx.rhi->create_sample_state(sampler_ci);
         }
-        state.descriptor_set->update_desc_set_texture(state.sampler, res.input_textures[0], 50);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kBloomSourceTexture, state.sampler, res.input_textures[0]);
     }
 
-    _param_uniform_buf->update((uint8_t*)(&_params), sizeof(Parameters));
-    state.descriptor_set->update_desc_set_buffer(std::vector<std::shared_ptr<UniformBuffer>>({_param_uniform_buf}), 1);
+    // Bloom parameters travel as push constants (12 bytes = 3 floats).
+    static_assert(sizeof(Parameters) == 12, "BloomDownSampleRenderer::Parameters layout changed");
+    _push_constants.resize(sizeof(Parameters));
+    std::memcpy(_push_constants.data(), &_params, sizeof(Parameters));
+    _push_constant_stages = rhi::ShaderStageType::SST_FRAGMENT;
 
     reset_viewport(renderpass);
 }
@@ -115,44 +97,19 @@ void BloomUpSampleRenderer::declare_pass(FgRenderPass& renderpass, const PassDec
     renderpass.add_texture_sample(sample_name);
 }
 
-CreatePipelineFunc BloomUpSampleRenderer::get_pipeline_creator() const {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) -> std::shared_ptr<Pipeline>{
-        std::map<std::string, std::string> shader_path_map;
-        shader_path_map.insert({"vert", "shaders/spv/quad.vert.spv"});
-        shader_path_map.insert({"frag", "shaders/spv/bloom_upsample.frag.spv"});
-
-        std::vector<rhi::DescriptorBindingInfo> binding_infos;
-
-        rhi::DescriptorBindingInfo binding_info_sample{};
-        binding_info_sample.binding_idx = 60;
-        binding_info_sample.desc_count = 1;
-        binding_info_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_sample);
-
-        rhi::DescriptorBindingInfo binding_info_params{};
-        binding_info_params.binding_idx = 61;
-        binding_info_params.desc_count = 1;
-        binding_info_params.desc_type = rhi::DescriptorType::DT_UNIFORM_BUFFER;
-        binding_info_params.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_params);
-
-        return std::make_shared<QuadPipeline>(rhi, feature, shader_path_map, binding_infos);
-    };
-    return cp;
-}
-
 void BloomUpSampleRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& renderpass,
                                          const PassResources& res) {
     auto& state = renderpass.gpu_state();
     if (!state.descriptor_set) {
-        state.pipeline = ctx.pipeline_mgr->get_pipeline(LightInfo(), nullptr,
-                                    std::vector<std::vector<sg::VertexAttribute>>(),
-                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
-                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
-        state.descriptor_set = state.pipeline->get_available_desc_set();
-
-        _param_uniform_buf = std::make_shared<UniformBuffer>(*ctx.rhi, 61, sizeof(Parameters));
+        state.pipeline = acquire_pipeline(
+            ctx, res, "bloom_upsample", "shaders/spv/bloom_upsample.frag.spv",
+            shader_layouts::bloom_upsample());
+        if (state.pipeline) {
+            state.descriptor_set = state.pipeline->get_available_desc_set();
+        }
+    }
+    if (!state.descriptor_set) {
+        return;
     }
 
     if (!res.input_textures.empty()) {
@@ -162,10 +119,14 @@ void BloomUpSampleRenderer::prepare_desc(const RenderFrameContext& ctx, FgRender
             sampler_ci.address_v = rhi::SAM_CLAMP_EDGE;
             state.sampler = ctx.rhi->create_sample_state(sampler_ci);
         }
-        state.descriptor_set->update_desc_set_texture(state.sampler, res.input_textures[0], 60);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kBloomSourceTexture, state.sampler, res.input_textures[0]);
     }
 
-    _param_uniform_buf->update((uint8_t*)(&_params), sizeof(Parameters));
-    state.descriptor_set->update_desc_set_buffer(std::vector<std::shared_ptr<UniformBuffer>>({_param_uniform_buf}), 1);
+    // vec4 resolution + float level, padded to the shader push constant block.
+    static_assert(sizeof(Parameters) <= 32, "BloomUpSampleRenderer::Parameters too large");
+    _push_constants.assign(32, 0);
+    std::memcpy(_push_constants.data(), &_params, sizeof(Parameters));
+    _push_constant_stages = rhi::ShaderStageType::SST_FRAGMENT;
     reset_viewport(renderpass);
 }

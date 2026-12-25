@@ -1,7 +1,7 @@
 #include <core/renderers/light_renderer.h>
 #include <core/fg/fg_render_pass.h>
 #include <core/pipeline.h>
-#include <core/pipeline_manager.h>
+#include <core/pipeline_cache.h>
 #include <core/buffer.h>
 #include <core/descriptor.h>
 #include <core/render_cache.h>
@@ -104,105 +104,70 @@ void LightRenderer::try_update_light_data(const RenderWorld& world,
         return;
     }
     RenderResourceRegistry& registry = *ctx.registry;
-    const bool custom_material = material.shader_desc.is_custom;
+    if (!material.shader_desc.is_custom) {
+        return;
+    }
 
-    if (custom_material) {
-        if (material.has_custom_buffer) {
-            auto custom_param_buf = registry.get_material_custom_buffer(material.id);
-            if (custom_param_buf) {
-                desc_set->update_desc_set_buffer({custom_param_buf});
+    if (material.has_custom_buffer) {
+        auto custom_param_buf = registry.get_material_custom_buffer(material.id);
+        if (custom_param_buf) {
+            const uint32_t param_binding =
+                material.shader_desc.param_block_binding;
+            if (param_binding != 0) {
+                desc_set->update_desc_set_buffer_at(param_binding, {custom_param_buf});
+            } else {
+                desc_set->update_desc_set_buffer_named(
+                    "material_params", {custom_param_buf});
             }
-        }
-        for (const auto& texture_slot : material.custom_textures) {
-            if (texture_slot.texture.id) {
-                auto texture = registry.get_texture(texture_slot.texture.id);
-                if (texture.valid()) {
-                    desc_set->update_desc_set_texture(texture.sampler, texture.texture,
-                        texture_slot.binding);
-                }
-            }
-        }
-        if (!material.shader_desc.lit) {
-            return;
         }
     }
-    else if (!material.ability.enable_light) {
+    for (const auto& texture_slot : material.custom_textures) {
+        if (texture_slot.texture.id) {
+            auto texture = registry.get_texture(texture_slot.texture.id);
+            if (texture.valid()) {
+                desc_set->update_desc_set_texture_at(texture_slot.binding,
+                    texture.sampler, texture.texture);
+            }
+        }
+    }
+    if (!material.shader_desc.lit) {
         return;
     }
 
     const LightInfo& node_light_info = world.lights.info;
-
     auto d_buffers = registry.get_directional_light_buffers();
     auto s_buffer = registry.get_spot_light_buffer();
     auto p_buffer = registry.get_point_light_buffer();
-    auto l_buffer = registry.get_light_vertex_buffer();
 
-    if (custom_material) {
-        CustomLightGlobals globals{};
-        globals.counts = glm::ivec4(
-            std::min(node_light_info.directional_light_count, kMaxDirectionalLights),
-            std::min(node_light_info.point_light_count, kMaxPointLights),
-            std::min(node_light_info.spot_light_count, kMaxSpotLights),
-            (material.ability.enable_environment && node_light_info.environment_light_count) ? 1 : 0);
+    CustomLightGlobals globals{};
+    globals.counts = glm::ivec4(
+        std::min(node_light_info.directional_light_count, kMaxDirectionalLights),
+        std::min(node_light_info.point_light_count, kMaxPointLights),
+        std::min(node_light_info.spot_light_count, kMaxSpotLights),
+        (material.ability.enable_environment && node_light_info.environment_light_count) ? 1 : 0);
 
-        for (size_t i = 0; i < world.lights.point.size() && i < kMaxPointLights; ++i) {
-            globals.point_positions[i] = world.lights.point[i].world_position;
-        }
-        for (size_t i = 0; i < world.lights.spot.size() && i < kMaxSpotLights; ++i) {
-            globals.spot_positions[i] = world.lights.spot[i].world_position;
-        }
-        if (world.camera.valid) {
-            globals.camera_position = glm::vec4(world.camera.position, 1.0f);
-        }
-
-        _light_counts_buf->update((const uint8_t*)&globals, sizeof(globals));
-        desc_set->update_desc_set_buffer({_light_counts_buf});
-
-        if (d_buffers.size()) {
-            desc_set->update_desc_set_buffer(d_buffers, kMaxDirectionalLights);
-        }
-        if (s_buffer) {
-            desc_set->update_desc_set_buffer({s_buffer});
-        }
-        if (p_buffer) {
-            desc_set->update_desc_set_buffer({p_buffer});
-        }
-
-        if (material.ability.enable_environment && node_light_info.environment_light_count) {
-            if (world.lights.environment.valid) {
-                auto prefiltered = registry.get_texture(
-                    world.lights.environment.prefiltered_texture_id);
-                auto dfg = registry.get_texture(world.lights.environment.dfg_texture_id);
-                if (prefiltered.valid()) {
-                    desc_set->update_desc_set_texture(prefiltered.sampler, prefiltered.texture, 15);
-                }
-                if (dfg.valid()) {
-                    desc_set->update_desc_set_texture(dfg.sampler, dfg.texture, 16);
-                }
-            }
-            auto sh_buf = registry.get_sh_buffer();
-            if (sh_buf) {
-                desc_set->update_desc_set_buffer({sh_buf});
-            }
-        }
-
-        auto pbr_params_buf = registry.get_material_pbr_buffer(material.id);
-        if (pbr_params_buf) {
-            desc_set->update_desc_set_buffer({pbr_params_buf});
-        }
-        return;
+    for (size_t i = 0; i < world.lights.point.size() && i < kMaxPointLights; ++i) {
+        globals.point_positions[i] = world.lights.point[i].world_position;
+    }
+    for (size_t i = 0; i < world.lights.spot.size() && i < kMaxSpotLights; ++i) {
+        globals.spot_positions[i] = world.lights.spot[i].world_position;
+    }
+    if (world.camera.valid) {
+        globals.camera_position = glm::vec4(world.camera.position, 1.0f);
     }
 
-    if (node_light_info.directional_light_count && d_buffers.size()) {
-        desc_set->update_desc_set_buffer(d_buffers, node_light_info.directional_light_count);
-    }
+    _light_counts_buf->update((const uint8_t*)&globals, sizeof(globals));
+    desc_set->update_desc_set_buffer_named("light_globals", {_light_counts_buf});
 
-    if (node_light_info.spot_light_count && s_buffer) {
-        desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{s_buffer}, node_light_info.spot_light_count);
+    if (d_buffers.size()) {
+        desc_set->update_desc_set_buffer_named(
+            "directional_light_infos", d_buffers, kMaxDirectionalLights);
     }
-
-    if (node_light_info.point_light_count && p_buffer) {
-        desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{p_buffer}, node_light_info.point_light_count);
+    if (s_buffer) {
+        desc_set->update_desc_set_buffer_named("spot_lights", {s_buffer});
+    }
+    if (p_buffer) {
+        desc_set->update_desc_set_buffer_named("point_lights", {p_buffer});
     }
 
     if (material.ability.enable_environment && node_light_info.environment_light_count) {
@@ -211,28 +176,24 @@ void LightRenderer::try_update_light_data(const RenderWorld& world,
                 world.lights.environment.prefiltered_texture_id);
             auto dfg = registry.get_texture(world.lights.environment.dfg_texture_id);
             if (prefiltered.valid()) {
-                desc_set->update_desc_set_texture(prefiltered.sampler, prefiltered.texture, 15);
+                desc_set->update_desc_set_texture_named(
+                    "env_tex_sampler", prefiltered.sampler, prefiltered.texture);
             }
             if (dfg.valid()) {
-                desc_set->update_desc_set_texture(dfg.sampler, dfg.texture, 16);
+                desc_set->update_desc_set_texture_named(
+                    "dfg_tex_sampler", dfg.sampler, dfg.texture);
             }
         }
         auto sh_buf = registry.get_sh_buffer();
         if (sh_buf) {
-            desc_set->update_desc_set_buffer({sh_buf});
+            desc_set->update_desc_set_buffer_named("ibl", {sh_buf});
         }
     }
 
     auto pbr_params_buf = registry.get_material_pbr_buffer(material.id);
     if (pbr_params_buf) {
-        desc_set->update_desc_set_buffer({pbr_params_buf});
+        desc_set->update_desc_set_buffer_named("pbr_pixel_params", {pbr_params_buf});
     }
-
-    if (l_buffer)
-    {
-        desc_set->update_desc_set_buffer(std::vector<std::shared_ptr<core::UniformBuffer>>{l_buffer});
-    }
-
 }
 
 void LightRenderer::prepare(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) {
@@ -248,10 +209,10 @@ void LightRenderer::try_init_uniform_buffers(rhi::RHI& rhi) {
         return;
     }
 
-    _velocity_uniform_buf = std::make_shared<UniformBuffer>(rhi, 25,
+    _velocity_uniform_buf = std::make_shared<UniformBuffer>(rhi, 0,
                     sizeof(core::VelocityUniformBufferObject), 500);
 
-    _light_counts_buf = std::make_shared<UniformBuffer>(rhi, 19, sizeof(CustomLightGlobals));
+    _light_counts_buf = std::make_shared<UniformBuffer>(rhi, 0, sizeof(CustomLightGlobals));
 }
 
 UniformBufferObject LightRenderer::create_uniform_buffer_obj(const RenderFrameContext& ctx,
@@ -277,8 +238,9 @@ UniformBufferObject LightRenderer::create_uniform_buffer_obj(const RenderFrameCo
 std::shared_ptr<Pipeline> LightRenderer::get_pipeline(const RenderFrameContext& ctx,
             const DrawItem& item,
             const LightInfo& light_info, rhi::SampleCount sample_count,
-            uint32_t color_attachment_count, int cull_mode_override) {
-    if (!ctx.world || !ctx.pipeline_mgr) {
+            uint32_t color_attachment_count, int cull_mode_override,
+            const rhi::RenderTargetCreateInfo* render_target) {
+    if (!ctx.world || !ctx.pipeline_cache) {
         return nullptr;
     }
     const MaterialSnapshot* material_snapshot = ctx.world->find_material(item.material_id);
@@ -303,12 +265,11 @@ std::shared_ptr<Pipeline> LightRenderer::get_pipeline(const RenderFrameContext& 
             node_light_info = core::LightInfo{};
         }
     }
-    auto pipeline = ctx.pipeline_mgr->get_pipeline(node_light_info, material,
-                                                                        mesh_snapshot->mesh->get_vtx_attrs(),
-                                                                        sample_count, color_attachment_count,
-                                                                        cull_mode_override);
-    return pipeline;
-
+    PipelineFeature feature(node_light_info, material,
+                            mesh_snapshot->mesh->get_vtx_attrs(),
+                            sample_count, color_attachment_count,
+                            cull_mode_override);
+    return ctx.pipeline_cache->get_or_create_material_pipeline(feature, render_target);
 }
 
 void LightRenderer::execute(const RenderFrameContext& ctx,
@@ -340,6 +301,9 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
     uint32_t color_attachment_count = res.render_target
             ? res.render_target->get_color_attachment_count()
             : 1;
+    const rhi::RenderTargetCreateInfo* render_target_info = res.render_target
+            ? &res.render_target->get_create_info()
+            : nullptr;
 
     auto render_mesh = [&](std::shared_ptr<Pipeline> pipeline, const DrawItem& item,
                            uint16_t instance_count,
@@ -424,24 +388,30 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                 continue;
             }
             auto pipeline = get_pipeline(ctx, *first_item, light_info, sample_count,
-                                         color_attachment_count, cull_mode_override);
+                                         color_attachment_count, cull_mode_override,
+                                         render_target_info);
             if (!pipeline) {
                 continue;
             }
             std::shared_ptr<core::DescriptorSet> desc_set =
                 registry.get_descriptor_set(first_item->node_id, *pipeline);
+            if (!desc_set) {
+                continue;
+            }
 
             if (material_snapshot->diffuse_texture.id) {
                 auto texture = registry.get_texture(material_snapshot->diffuse_texture.id);
                 if (texture.valid()) {
-                    desc_set->update_desc_set_texture(texture.sampler, texture.texture, 10);
+                    desc_set->update_desc_set_texture_named(
+                        "tex_sampler", texture.sampler, texture.texture);
                 }
             }
 
             auto fragment_uniform_buf =
                 registry.get_material_fragment_buffer(material_snapshot->id);
             if (fragment_uniform_buf) {
-                desc_set->update_desc_set_buffer(
+                desc_set->update_desc_set_buffer_named(
+                    "frag_uni_buf",
                     std::vector<std::shared_ptr<core::UniformBuffer>>{fragment_uniform_buf});
             }
 
@@ -449,7 +419,8 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                 auto palette_matrices_buf =
                     registry.get_skin_palette_buffer(first_item->skin_id);
                 if (palette_matrices_buf) {
-                    desc_set->update_desc_set_buffer(
+                    desc_set->update_desc_set_buffer_named(
+                        "u_matrix_palettes",
                         std::vector<std::shared_ptr<core::UniformBuffer>>{palette_matrices_buf}, 1);
                 }
             }
@@ -469,13 +440,15 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                 _velocity_uniform_buf->set_active_element(active_idx);
                 _velocity_uniform_buf->update((const uint8_t*) &velocity_uniform_buf_obj,
                             sizeof(core::VelocityUniformBufferObject), 0, false);
-                desc_set->update_desc_set_buffer(
+                desc_set->update_desc_set_buffer_named(
+                    "velocity_ubo_arr",
                     std::vector<std::shared_ptr<core::UniformBuffer>>{_velocity_uniform_buf}, 1, j);
 
                 auto node_ubo = registry.get_node_uniform_buffer(item->node_id);
                 auto ubo = create_uniform_buffer_obj(ctx, *item);
                 node_ubo->update((const uint8_t*) &ubo, sizeof(core::UniformBufferObject), 0, false);
-                desc_set->update_desc_set_buffer(
+                desc_set->update_desc_set_buffer_named(
+                    "ubo_arr",
                     std::vector<std::shared_ptr<core::UniformBuffer>>{node_ubo}, 1, j);
                 ++active_idx;
             }
@@ -485,7 +458,8 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
 
             const DrawItem* first_item = node_arrs[i][0];
             auto pipeline = get_pipeline(ctx, *first_item, light_info, sample_count,
-                                         color_attachment_count, cull_mode_override);
+                                         color_attachment_count, cull_mode_override,
+                                         render_target_info);
             if (!pipeline) {
                 continue;
             }
@@ -511,12 +485,4 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
 
     _pre_proj_mat = world.camera.proj_mat;
     _pre_view_mat = world.camera.view_mat;
-}
-
-CreatePipelineFunc LightRenderer::get_pipeline_creator() const {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) -> std::shared_ptr<Pipeline>{
-        return std::make_shared<BasePipeline>(rhi, feature);
-    };
-
-    return cp;
 }

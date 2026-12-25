@@ -62,6 +62,14 @@ namespace rhi {
         SwapchainInfo get_swapchain_info() const override;
         void wait_idle() override;
 
+        void set_pipeline_cache_path(const std::string& path) override;
+        const std::string& pipeline_cache_path() const override {
+            return _pipeline_cache_path;
+        }
+        void flush_pipeline_cache() override;
+
+        VkPipelineCache get_pipeline_cache() const { return _pipeline_cache; }
+
         uint32_t frames_in_flight() const override { return kMaxFramesInFlight; }
         uint32_t current_frame_index() const override { return _current_slot; }
         uint32_t current_image_index() const override { return _current_image_index; }
@@ -129,9 +137,13 @@ namespace rhi {
         void destroy_render_finished_semaphores();
         bool recreate_swapchain_internal();
         VkRenderPass get_or_create_render_pass(const RenderTargetCreateInfo& rt_ci);
+        void create_pipeline_cache();
+        void destroy_pipeline_cache();
 
         std::shared_ptr<zr::RenderContext> _context;
         std::unique_ptr<vulkan::VulkanUploadManager> _upload_manager;
+        std::string _pipeline_cache_path;
+        VkPipelineCache _pipeline_cache{VK_NULL_HANDLE};
         std::vector<FrameSync> _frame_syncs;
         std::vector<VkSemaphore> _render_finished_semaphores;
         std::shared_ptr<zr::core::CommandBuffer> _cmd_buf{nullptr};

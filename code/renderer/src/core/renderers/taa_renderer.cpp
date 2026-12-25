@@ -2,6 +2,7 @@
 #include <core/fg/fg_render_pass.h>
 #include <core/buffer.h>
 #include <core/descriptor.h>
+#include <core/pipeline_cache.h>
 #include <core/render_cache.h>
 #include <scenegraph/scene_graph.h>
 
@@ -50,70 +51,22 @@ glm::vec2 TaaRenderer::halton(uint8_t idx) {
     return sHaltonSamples[idx & 0xFu];
 }
 
-CreatePipelineFunc TaaRenderer::get_pipeline_creator() const {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) ->std::shared_ptr<Pipeline> {
-        
-        std::map<std::string, std::string> shader_path_map;
-        shader_path_map.insert({"vert", "shaders/spv/quad.vert.spv"});
-        shader_path_map.insert({"frag", "shaders/spv/taa.frag.spv"});
-
-        std::vector<rhi::DescriptorBindingInfo> binding_infos;
-
-        rhi::DescriptorBindingInfo binding_info_color_sample{};
-        binding_info_color_sample.binding_idx = 0;
-        binding_info_color_sample.desc_count = 1;
-        binding_info_color_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_color_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_color_sample);
-
-        rhi::DescriptorBindingInfo binding_info_depth_sample{};
-        binding_info_depth_sample.binding_idx = 1;
-        binding_info_depth_sample.desc_count = 1;
-        binding_info_depth_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_depth_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_depth_sample);    
-
-        rhi::DescriptorBindingInfo binding_info_history_sample{};
-        binding_info_history_sample.binding_idx = 2;
-        binding_info_history_sample.desc_count = 1;
-        binding_info_history_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_history_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_history_sample);  
-
-        rhi::DescriptorBindingInfo binding_info_taa_info_uniform{};
-        binding_info_taa_info_uniform.binding_idx = 3;
-        binding_info_taa_info_uniform.desc_count = 1;
-        binding_info_taa_info_uniform.desc_type = rhi::DescriptorType::DT_UNIFORM_BUFFER;
-        binding_info_taa_info_uniform.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_taa_info_uniform);
-
-        rhi::DescriptorBindingInfo binding_info_velocity_sample{};
-        binding_info_velocity_sample.binding_idx = 4;
-        binding_info_velocity_sample.desc_count = 1;
-        binding_info_velocity_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_velocity_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_velocity_sample);  
-
-        return std::make_shared<QuadPipeline>(rhi, feature, shader_path_map, binding_infos);
-    };
-
-
-    return cp;                 
-}
-
 void TaaRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass,
                                const PassResources& res) {
     auto& state = render_pass.gpu_state();
     if (!state.descriptor_set) {
-        state.pipeline = ctx.pipeline_mgr->get_pipeline(LightInfo(), nullptr,
-                                    std::vector<std::vector<sg::VertexAttribute>>(),
-                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
-                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
-        state.descriptor_set = state.pipeline->get_available_desc_set();
+        state.pipeline = acquire_pipeline(
+            ctx, res, "taa", "shaders/spv/taa.frag.spv", shader_layouts::taa());
+        if (state.pipeline) {
+            state.descriptor_set = state.pipeline->get_available_desc_set();
+        }
+    }
+    if (!state.descriptor_set) {
+        return;
     }
 
     if (!_taa_info_uniform_buf) {
-        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(*ctx.rhi, 3, sizeof(TaaInfo));
+        _taa_info_uniform_buf = std::make_shared<UniformBuffer>(*ctx.rhi, 0, sizeof(TaaInfo));
     }
 
     if (!state.sampler && ctx.rhi) {
@@ -121,7 +74,8 @@ void TaaRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& rend
     }
     auto sampler = state.sampler;
     if (res.input_textures.size() > 0) {
-        state.descriptor_set->update_desc_set_texture(sampler, res.input_textures[0], 0);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kTaaColor, sampler, res.input_textures[0]);
     }
 
     // auto depth_view = res.input_textures.size() > 1 ? res.input_textures[1] : nullptr;
@@ -131,11 +85,13 @@ void TaaRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& rend
     auto history = _history_img_view ? _history_img_view : view;
     // history = view;
     if (history) {
-        state.descriptor_set->update_desc_set_texture(sampler, history, 2);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kTaaHistory, sampler, history);
     }
 
     if (res.input_textures.size() > 1) {
-        state.descriptor_set->update_desc_set_texture(sampler, res.input_textures[1], 4);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kTaaVelocity, sampler, res.input_textures[1]);
     }
 
     _taa_info.alpha = 0.05f;
@@ -153,7 +109,10 @@ void TaaRenderer::execute(const RenderFrameContext& ctx,
             FgRenderPass& render_pass, const PassResources& res) {
     update_reproject_mat(ctx.world);
     _taa_info_uniform_buf->update((const uint8_t*)(&_taa_info), sizeof(TaaInfo));
-    render_pass.gpu_state().descriptor_set->update_desc_set_buffer({_taa_info_uniform_buf});
+    if (auto& state = render_pass.gpu_state(); state.descriptor_set) {
+        state.descriptor_set->update_desc_set_buffer_named(
+            shader_layouts::kTaaInfo, {_taa_info_uniform_buf});
+    }
 
     QuadRenderer::execute(ctx, render_pass, res);
 

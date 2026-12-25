@@ -126,6 +126,21 @@ static VkVertexInputRate input_rate_to_vk(VertexInputRate r) {
     }
 }
 
+static VkShaderStageFlags shader_stage_flags_to_vk(ShaderStageType stage) {
+    const uint8_t mask = static_cast<uint8_t>(stage);
+    VkShaderStageFlags flags = 0;
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_VERTEX)) {
+        flags |= VK_SHADER_STAGE_VERTEX_BIT;
+    }
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_FRAGMENT)) {
+        flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_COMPUTE)) {
+        flags |= VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    return flags != 0 ? flags : VK_SHADER_STAGE_ALL_GRAPHICS;
+}
+
 VulkanGraphicsPipeline::VulkanGraphicsPipeline(std::shared_ptr<zr::RenderContext> context,
                                                const GraphicsPipelineCreateInfo& info)
     : GraphicsPipeline(info), _context(context) {
@@ -150,7 +165,8 @@ VulkanGraphicsPipeline::~VulkanGraphicsPipeline() {
     });
 }
 
-VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint32_t subpass) {
+VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint32_t subpass,
+                                                 VkPipelineCache pipeline_cache) {
     if (_vk_pipeline != VK_NULL_HANDLE && _cached_render_pass == render_pass && _cached_subpass == subpass) {
         return _vk_pipeline;
     }
@@ -178,29 +194,43 @@ VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint3
     }
 
     if (_vk_pipeline_layout == VK_NULL_HANDLE) {
+        std::vector<VkPushConstantRange> push_ranges;
+        push_ranges.reserve(info.push_constant_ranges.size());
+        for (const auto& range : info.push_constant_ranges) {
+            VkPushConstantRange vk_range{};
+            vk_range.stageFlags = shader_stage_flags_to_vk(range.stage);
+            vk_range.offset = range.offset;
+            vk_range.size = range.size;
+            push_ranges.push_back(vk_range);
+        }
+
         VkPipelineLayoutCreateInfo layout_ci{};
         layout_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         layout_ci.setLayoutCount = (vk_desc_set_layout != VK_NULL_HANDLE) ? 1 : 0;
         layout_ci.pSetLayouts = (vk_desc_set_layout != VK_NULL_HANDLE) ? &vk_desc_set_layout : nullptr;
-        layout_ci.pushConstantRangeCount = 0;
-        layout_ci.pPushConstantRanges = nullptr;
+        layout_ci.pushConstantRangeCount = static_cast<uint32_t>(push_ranges.size());
+        layout_ci.pPushConstantRanges = push_ranges.empty() ? nullptr : push_ranges.data();
 
         CALL_VK(vkCreatePipelineLayout(device->get_device(), &layout_ci, nullptr, &_vk_pipeline_layout));
     }
 
     std::vector<VkPipelineShaderStageCreateInfo> shader_stages;
-    auto add_shader_stage = [&](std::shared_ptr<ShaderModule> shader, VkShaderStageFlagBits stage) {
+    auto add_shader_stage = [&](std::shared_ptr<ShaderModule> shader,
+                                VkShaderStageFlagBits stage,
+                                const std::string& entry_point) {
         if (!shader) return;
         auto vk_shader = std::static_pointer_cast<VulkanShaderModule>(shader);
         VkPipelineShaderStageCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         ci.stage = stage;
         ci.module = vk_shader->get();
-        ci.pName = "main";
+        ci.pName = entry_point.empty() ? "main" : entry_point.c_str();
         shader_stages.push_back(ci);
     };
-    add_shader_stage(info.vertex_shader, VK_SHADER_STAGE_VERTEX_BIT);
-    add_shader_stage(info.fragment_shader, VK_SHADER_STAGE_FRAGMENT_BIT);
+    add_shader_stage(info.vertex_shader, VK_SHADER_STAGE_VERTEX_BIT,
+                     info.vertex_entry_point);
+    add_shader_stage(info.fragment_shader, VK_SHADER_STAGE_FRAGMENT_BIT,
+                     info.fragment_entry_point);
 
     std::vector<VkVertexInputBindingDescription> vk_bindings;
     std::vector<VkVertexInputAttributeDescription> vk_attrs;
@@ -312,7 +342,7 @@ VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint3
     ci.basePipelineHandle = VK_NULL_HANDLE;
     ci.basePipelineIndex = 0;
 
-    CALL_VK(vkCreateGraphicsPipelines(device->get_device(), VK_NULL_HANDLE, 1, &ci, nullptr, &_vk_pipeline));
+    CALL_VK(vkCreateGraphicsPipelines(device->get_device(), pipeline_cache, 1, &ci, nullptr, &_vk_pipeline));
 
     return _vk_pipeline;
 }

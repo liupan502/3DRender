@@ -1,6 +1,6 @@
 #include <core/renderers/color_grading.h>
 #include <core/fg/fg_render_pass.h>
-#include <core/pipeline_manager.h>
+#include <core/pipeline_cache.h>
 #include <scenegraph/components/material.h>
 #include <core/pipeline.h>
 #include <core/render_cache.h>
@@ -27,50 +27,19 @@ void ColorGradingRenderer::declare_pass(FgRenderPass& renderpass, const PassDecl
     renderpass.add_texture_sample(_bloom_input);
 }
 
-CreatePipelineFunc ColorGradingRenderer::get_pipeline_creator() const {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) -> std::shared_ptr<Pipeline> {
-        std::map<std::string, std::string> shader_path_map;
-        shader_path_map.insert({"vert", "shaders/spv/quad.vert.spv"});
-        shader_path_map.insert({"frag", "shaders/spv/color_grading.frag.spv"});
-
-        std::vector<rhi::DescriptorBindingInfo> binding_infos;
-
-        rhi::DescriptorBindingInfo binding_info_sample{};
-        binding_info_sample.binding_idx = 0;
-        binding_info_sample.desc_count = 1;
-        binding_info_sample.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_sample.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_sample);
-
-        rhi::DescriptorBindingInfo binding_info_sample1{};
-        binding_info_sample1.binding_idx = 1;
-        binding_info_sample1.desc_count = 1;
-        binding_info_sample1.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_sample1.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_sample1);
-
-        rhi::DescriptorBindingInfo binding_info_sample2{};
-        binding_info_sample2.binding_idx = 2;
-        binding_info_sample2.desc_count = 1;
-        binding_info_sample2.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info_sample2.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info_sample2);
-
-        return std::make_shared<QuadPipeline>(rhi, feature, shader_path_map, binding_infos);
-    };
-
-    return cp;
-}
-
 void ColorGradingRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass,
                                         const PassResources& res) {
     auto& state = render_pass.gpu_state();
     if (!state.descriptor_set) {
-        state.pipeline = ctx.pipeline_mgr->get_pipeline(LightInfo(), nullptr,
-                                    std::vector<std::vector<sg::VertexAttribute>>(),
-                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
-                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
-        state.descriptor_set = state.pipeline->get_available_desc_set();
+        state.pipeline = acquire_pipeline(
+            ctx, res, "color_grading", "shaders/spv/color_grading.frag.spv",
+            shader_layouts::color_grading());
+        if (state.pipeline) {
+            state.descriptor_set = state.pipeline->get_available_desc_set();
+        }
+    }
+    if (!state.descriptor_set) {
+        return;
     }
 
     if (_color_grading_path.size() > 0 && !_color_grading_tex) {
@@ -82,20 +51,23 @@ void ColorGradingRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderP
         if (!state.sampler && ctx.rhi) {
             state.sampler = ctx.rhi->create_sample_state({});
         }
-        state.descriptor_set->update_desc_set_texture(state.sampler, res.input_textures[0], 0);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kColorGradingColor, state.sampler, res.input_textures[0]);
     }
 
     if (res.input_textures.size() > 1) {
         if (!state.sampler && ctx.rhi) {
             state.sampler = ctx.rhi->create_sample_state({});
         }
-        state.descriptor_set->update_desc_set_texture(state.sampler, res.input_textures[1], 1);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kColorGradingBloom, state.sampler, res.input_textures[1]);
     }
 
     if (_color_grading_tex && ctx.registry) {
         auto texture = ctx.registry->upload_texture(*_color_grading_tex);
         if (texture.valid()) {
-            state.descriptor_set->update_desc_set_texture(texture.sampler, texture.texture, 2);
+            state.descriptor_set->update_desc_set_texture_named(
+                shader_layouts::kColorGradingLut, texture.sampler, texture.texture);
         }
     }
 

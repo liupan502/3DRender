@@ -149,27 +149,27 @@ struct RenderResourceRegistry::Impl {
         if (lights.directional.empty()) {
             for (uint32_t i = 0; i < MAX_DIRECTIOANL_LIGHT_NUM; i++) {
                 lights.directional.emplace_back(std::make_shared<UniformBuffer>(
-                    rhi, 13, sizeof(DirectionalLight::DirectionalLightInfo)));
+                    rhi, 0, sizeof(DirectionalLight::DirectionalLightInfo)));
             }
         }
         if (!lights.spot) {
             lights.spot = std::make_shared<UniformBuffer>(
-                rhi, 12, sizeof(SpotLight::SpotLightInfo) * MAX_SPOT_LIGHT_NUM);
+                rhi, 0, sizeof(SpotLight::SpotLightInfo) * MAX_SPOT_LIGHT_NUM);
         }
         if (!lights.point) {
             lights.point = std::make_shared<UniformBuffer>(
-                rhi, 11, sizeof(PointLight::PointLightInfo) * MAX_POINT_LIGHT_NUM);
+                rhi, 0, sizeof(PointLight::PointLightInfo) * MAX_POINT_LIGHT_NUM);
         }
         if (!lights.vertex_info) {
             const uint32_t count = MAX_POINT_LIGHT_NUM + MAX_SPOT_LIGHT_NUM + 1;
             lights.vertex_info = std::make_shared<UniformBuffer>(
-                rhi, 1, count * sizeof(glm::vec4));
+                rhi, 0, count * sizeof(glm::vec4));
         }
     }
 
     void ensure_sh_buffer() {
         if (!lights.sh) {
-            lights.sh = std::make_shared<UniformBuffer>(rhi, 17, 9 * sizeof(glm::vec4));
+            lights.sh = std::make_shared<UniformBuffer>(rhi, 0, 9 * sizeof(glm::vec4));
         }
     }
 
@@ -374,14 +374,14 @@ struct RenderResourceRegistry::Impl {
         }
         if (!state.pbr) {
             state.pbr = std::make_shared<UniformBuffer>(
-                rhi, 14, sizeof(Material::PbrParams));
+                rhi, 0, sizeof(Material::PbrParams));
         }
         state.pbr->update(reinterpret_cast<const uint8_t*>(&snapshot.pbr_params),
                           sizeof(snapshot.pbr_params), 0);
 
         if (!state.fragment) {
             state.fragment = std::make_shared<UniformBuffer>(
-                rhi, 18, sizeof(Material::FragmentUniformBufferObject));
+                rhi, 0, sizeof(Material::FragmentUniformBufferObject));
         }
         state.fragment->update(reinterpret_cast<const uint8_t*>(&snapshot.fragment_data),
                                sizeof(snapshot.fragment_data), 0);
@@ -389,7 +389,7 @@ struct RenderResourceRegistry::Impl {
         if (snapshot.has_custom_buffer) {
             if (!state.custom) {
                 state.custom = std::make_shared<UniformBuffer>(
-                    rhi, 20, snapshot.shader_desc.param_block_size);
+                    rhi, 0, snapshot.shader_desc.param_block_size);
             }
             if (!snapshot.custom_param_data.empty()) {
                 state.custom->update(snapshot.custom_param_data.data(),
@@ -535,7 +535,7 @@ struct RenderResourceRegistry::Impl {
         auto& state = skins[skin_id];
         if (!state.palette) {
             state.palette = std::make_shared<UniformBuffer>(
-                rhi, 2, 2 * MAX_JOINT_NUM * sizeof(glm::mat4));
+                rhi, 0, 2 * MAX_JOINT_NUM * sizeof(glm::mat4));
         }
         return state.palette;
     }
@@ -768,7 +768,7 @@ std::shared_ptr<UniformBuffer> RenderResourceRegistry::get_material_pbr_buffer(u
     auto& state = _impl->materials[material_id];
     if (!state.pbr) {
         state.pbr = std::make_shared<UniformBuffer>(
-            _impl->rhi, 14, sizeof(Material::PbrParams));
+            _impl->rhi, 0, sizeof(Material::PbrParams));
     }
     return state.pbr;
 }
@@ -781,7 +781,7 @@ std::shared_ptr<UniformBuffer> RenderResourceRegistry::get_material_fragment_buf
     auto& state = _impl->materials[material_id];
     if (!state.fragment) {
         state.fragment = std::make_shared<UniformBuffer>(
-            _impl->rhi, 18, sizeof(Material::FragmentUniformBufferObject));
+            _impl->rhi, 0, sizeof(Material::FragmentUniformBufferObject));
     }
     return state.fragment;
 }
@@ -798,7 +798,7 @@ std::shared_ptr<UniformBuffer> RenderResourceRegistry::get_material_custom_buffe
     auto& state = it->second;
     if (!state.custom && state.custom_block_size > 0) {
         state.custom = std::make_shared<UniformBuffer>(
-            _impl->rhi, 20, state.custom_block_size);
+            _impl->rhi, 0, state.custom_block_size);
     }
     return state.custom;
 }

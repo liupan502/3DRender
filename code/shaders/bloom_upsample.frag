@@ -1,6 +1,6 @@
 #version 450
 layout(binding = 60) uniform sampler2D source_sampler;
-layout(binding = 61) uniform BloomUpSampleParams {
+layout(push_constant) uniform BloomUpSampleParams {
     vec4 resolution;
     float level;
 } bloom_up_sample_params;

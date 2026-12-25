@@ -19,7 +19,6 @@ namespace zr {
 
             public:
             virtual void declare_pass(FgRenderPass& renderpass, const PassDeclareContext& ctx) override;
-            virtual CreatePipelineFunc get_pipeline_creator() const override;
             inline void set_parameters(const Parameters& params) {
                 _params = params;
             }
@@ -28,7 +27,6 @@ namespace zr {
 
             protected:
             Parameters _params;
-            std::shared_ptr<UniformBuffer> _param_uniform_buf;
 
         };
 
@@ -46,7 +44,6 @@ namespace zr {
 
             public:
             virtual void declare_pass(FgRenderPass& renderpass, const PassDeclareContext& ctx) override;
-            virtual CreatePipelineFunc get_pipeline_creator() const override;
 
             inline void set_parameters(const Parameters& params) {
                 _params = params;
@@ -60,7 +57,6 @@ namespace zr {
 
             protected:
             Parameters _params;
-            std::shared_ptr<UniformBuffer> _param_uniform_buf;
             uint32_t _pass_index{0};
             uint32_t _level_count{4};
         };

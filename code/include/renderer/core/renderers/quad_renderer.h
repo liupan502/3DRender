@@ -1,6 +1,7 @@
 #pragma once
 #include <core/renderers/render_pass_module.h>
 #include <core/descriptor.h>
+#include <core/shader_layouts.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -14,7 +15,6 @@ namespace zr {
             virtual void declare_pass(FgRenderPass& renderpass, const PassDeclareContext& ctx) override;
             virtual void prepare(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
             virtual void execute(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
-            virtual CreatePipelineFunc get_pipeline_creator() const override;
 
             void configure_output_pass(
                 const std::string& input_resource,
@@ -23,6 +23,12 @@ namespace zr {
 
         protected:
             virtual void prepare_desc(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res);
+
+            std::shared_ptr<Pipeline> acquire_pipeline(
+                const RenderFrameContext& ctx, const PassResources& res,
+                const std::string& shader_key,
+                const std::string& fragment_spv_path,
+                const shader_layouts::EngineShaderLayout& layout);
 
             void reset_viewport(FgRenderPass& renderpass);
         protected:
@@ -34,24 +40,8 @@ namespace zr {
             std::string _input_resource;
             std::string _output_resource;
             std::string _output_image;
-        };
-
-        class QuadPipeline : public Pipeline {
-            public:
-            QuadPipeline(rhi::RHI& rhi, PipelineFeature feature,
-                        const std::map<std::string, std::string>& shader_path_map,
-                        const std::vector<rhi::DescriptorBindingInfo>& binding_infos);
-
-            void create_color_blend_state();
-
-            void create_vtx_input_state();
-
-            void create_depth_stencil_state();
-
-            void create_shader_stage();
-
-            protected:
-            std::map<std::string, std::string> _shader_path_map;
+            std::vector<uint8_t> _push_constants;
+            rhi::ShaderStageType _push_constant_stages{rhi::ShaderStageType::SST_NONE};
         };
     };
 }

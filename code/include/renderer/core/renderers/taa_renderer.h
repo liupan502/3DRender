@@ -21,7 +21,6 @@ namespace zr{
 
             public:
                 TaaRenderer();
-                virtual CreatePipelineFunc get_pipeline_creator() const override;
 
                 inline void set_frame_size(const glm::vec2& frame_size) { _frame_size = frame_size; };
 

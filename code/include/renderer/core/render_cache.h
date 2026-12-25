@@ -8,7 +8,7 @@
 
 namespace zr {
     namespace core {
-        class PipelineManager;
+        class PipelineCache;
         struct CameraInfo;
 
         /// Per-pass execution context. Passes consume the extracted RenderWorld
@@ -19,7 +19,7 @@ namespace zr {
             RenderResourceRegistry* registry{nullptr};
             const RenderWorld* world{nullptr};
             const CameraInfo* camera_info{nullptr};
-            PipelineManager* pipeline_mgr{nullptr};
+            PipelineCache* pipeline_cache{nullptr};
             uint32_t frame_id{0};
             uint32_t graph_width{0};
             uint32_t graph_height{0};

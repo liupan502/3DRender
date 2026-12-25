@@ -21,7 +21,8 @@ namespace rhi{
             inline VkPipeline get() const { return _vk_pipeline; }
             inline VkPipelineLayout get_layout() const { return _vk_pipeline_layout; }
 
-            VkPipeline get_or_create(VkRenderPass render_pass, uint32_t subpass);
+            VkPipeline get_or_create(VkRenderPass render_pass, uint32_t subpass,
+                                     VkPipelineCache pipeline_cache = VK_NULL_HANDLE);
 
         private:
             std::shared_ptr<zr::RenderContext> _context;

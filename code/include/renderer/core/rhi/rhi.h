@@ -3,6 +3,7 @@
 #include <rhi/rhi_resource.h>
 #include <rhi/rhi_definitions.h>
 #include <memory>
+#include <string>
 namespace rhi
 {
     using BufferRef = std::shared_ptr<Buffer>;
@@ -37,6 +38,14 @@ namespace rhi
 
         virtual SwapchainInfo get_swapchain_info() const = 0;
         virtual void wait_idle() = 0;
+
+        /// Configure the persistent pipeline cache blob path. Must be called
+        /// before init(); an empty path disables persistence.
+        virtual void set_pipeline_cache_path(const std::string& path) = 0;
+        virtual const std::string& pipeline_cache_path() const = 0;
+        /// Persist the current pipeline cache blob to the configured path.
+        /// Failures are graceful and only reported via diagnostics.
+        virtual void flush_pipeline_cache() = 0;
 
         virtual uint32_t frames_in_flight() const = 0;
         virtual uint32_t current_frame_index() const = 0;

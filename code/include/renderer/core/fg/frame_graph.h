@@ -14,6 +14,7 @@ namespace zr {
     namespace core {
         class RenderWorld;
         class RenderResourceRegistry;
+        class PipelineCache;
         struct CameraInfo;
 
         class RenderGraph {
@@ -60,6 +61,11 @@ namespace zr {
             rhi::TextureRef get_texture_handle(const std::string& tex_name);
 
             void set_swapchain_texture(rhi::TextureRef tex);
+
+            /// Centralized pipeline cache owned by the renderer scope and
+            /// shared by every pass in this graph.
+            void set_pipeline_cache(PipelineCache* cache) { _pipeline_cache = cache; }
+            PipelineCache* pipeline_cache() const { return _pipeline_cache; }
 
             // Diagnostics, mainly useful for tests.
             uint32_t pool_count() const { return static_cast<uint32_t>(_pools.size()); }
@@ -114,6 +120,7 @@ namespace zr {
             };
 
             rhi::RHI* _rhi{nullptr};
+            PipelineCache* _pipeline_cache{nullptr};
             bool _need_bake{true};
             bool _compiled{false};
 

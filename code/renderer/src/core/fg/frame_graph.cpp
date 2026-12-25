@@ -1,7 +1,6 @@
 #include <core/fg/frame_graph.h>
 #include <core/render_cache.h>
 #include <core/renderers/render_pass_module.h>
-#include <core/pipeline_manager.h>
 #include <rhi/rhi.h>
 #include <rhi/rhi_resource.h>
 
@@ -917,7 +916,7 @@ void RenderGraph::execute(const RenderWorld& world, RenderResourceRegistry& regi
             res.render_target = get_or_create_render_target(plan, slot);
         }
 
-        ctx.pipeline_mgr = pass->get_or_create_pipeline_manager(*_rhi).get();
+        ctx.pipeline_cache = _pipeline_cache;
         pass->prepare(res, ctx);
         // Passes may create resources (for example lookup textures) during
         // prepare; flush those uploads before recording the draw pass.

@@ -5,9 +5,10 @@
 #pragma once
 
 #include <memory>
-#include <map>
+#include <vector>
 
 #include "pipeline.h"
+#include <core/pipeline_cache.h>
 #include <scenegraph/components/mesh.h>
 namespace zr{
 
@@ -18,33 +19,27 @@ namespace zr{
 
     namespace core{
 
-        typedef std::shared_ptr<Pipeline> (*CreatePipelineFunc)(rhi::RHI& rhi,
-                                                                PipelineFeature feature);
-
+        /// Compatibility wrapper around the centralized PipelineCache. New code
+        /// should use PipelineCache directly through RenderFrameContext.
         class PipelineManager{
         public:
-            explicit PipelineManager(rhi::RHI& rhi) : _rhi(&rhi), _create_pipeline(nullptr) { } ;
-            std::shared_ptr<Pipeline> get_pipeline(LightInfo light_info, std::shared_ptr<sg::Material> material,
-                                                   std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
-                                                   rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_1,
-                                                   uint32_t color_attachment_count = 1,
-                                                   int cull_mode_override = -1);
+            explicit PipelineManager(rhi::RHI& rhi)
+                : _owned_cache(&rhi), _cache(&_owned_cache) {}
+            explicit PipelineManager(PipelineCache& cache) : _cache(&cache) {}
 
-            inline void set_pipeline_create(CreatePipelineFunc cp) {
-                _create_pipeline = cp;
-            }
+            std::shared_ptr<Pipeline> get_pipeline(
+                LightInfo light_info, std::shared_ptr<sg::Material> material,
+                std::vector<std::vector<sg::VertexAttribute>> vtx_attrs,
+                rhi::SampleCount sample_count = rhi::SampleCount::SC_COUNT_1,
+                uint32_t color_attachment_count = 1,
+                int cull_mode_override = -1,
+                const rhi::RenderTargetCreateInfo* render_target = nullptr);
+
+            PipelineCache& cache() { return *_cache; }
+
         private:
-            
-            std::shared_ptr<Pipeline> create_pipeline(PipelineFeature feature);
-            // std::shared_ptr<Pipeline> create_pipeline(PipelineFeature feature, uint16_t subpass_idx);
-            std::map<PipelineFeature , std::shared_ptr<Pipeline>, PipelineFeature::PipelineFeatureComp> _pipeline_map;
-            
-
-           
-            // VkExtent2D _display_size;
-            rhi::RHI* _rhi{nullptr};
-            CreatePipelineFunc _create_pipeline;
-            // std::map<std::string, std::shared_ptr<Pipeline>> _pipeline_map;
+            PipelineCache _owned_cache;
+            PipelineCache* _cache{nullptr};
         };
     }
 }

@@ -11,7 +11,6 @@ namespace zr
         class ColorGradingRenderer : public QuadRenderer {
             public:
             virtual void declare_pass(FgRenderPass& renderpass, const PassDeclareContext& ctx) override;
-            virtual CreatePipelineFunc get_pipeline_creator() const override;
 
             // dim_size should be 32;
             void set_color_grading_path(const std::string& path);

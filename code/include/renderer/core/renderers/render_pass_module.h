@@ -8,7 +8,6 @@
 
 #include <rhi/rhi.h>
 #include <core/render_cache.h>
-#include <core/pipeline_manager.h>
 #include <core/fg/fg_render_pass.h>
 
 namespace zr {
@@ -44,7 +43,6 @@ namespace zr {
                                  const PassResources& res) = 0;
             virtual void execute(const RenderFrameContext& ctx, FgRenderPass& pass,
                                  const PassResources& res) = 0;
-            virtual CreatePipelineFunc get_pipeline_creator() const = 0;
 
             inline void set_aa_option(AAOption aa_option) { _aa_option = aa_option; }
             inline AAOption get_aa_option() const { return _aa_option; }

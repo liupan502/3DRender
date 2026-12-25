@@ -56,6 +56,9 @@ add_library(z_renderer
         src/core/image.cpp
         src/core/physical_device.cpp
         src/core/pipeline.cpp
+        src/core/pipeline_key.cpp
+        src/core/pipeline_cache.cpp
+        src/core/shader_layouts.cpp
         src/core/shader_module.cpp
         src/core/swapchain.cpp
         src/core/instance.cpp

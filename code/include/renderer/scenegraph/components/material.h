@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 #include <string.h>
+#include <unordered_map>
 #include <scenegraph/component.h>
 #include "texture.h"
 #include "glm/glm.hpp"
@@ -61,11 +62,29 @@ namespace zr
             std::string fragment_shader_path;
             std::string shader_package;
             uint32_t param_block_size{0};
+            /// Descriptor binding resolved from package metadata for the
+            /// MaterialParams block (0 when the shader declares no params).
+            uint32_t param_block_binding{0};
+            /// Reflected binding name -> binding number map from the package.
+            std::unordered_map<std::string, uint32_t> bindings;
             uint64_t layout_hash{0};
             std::vector<MaterialParam> params;
             std::vector<MaterialTextureSlot> textures;
 
             bool operator<(const MaterialShaderDesc& other) const;
+
+            bool find_binding(const std::string& name, uint32_t& out_binding) const {
+                auto it = bindings.find(name);
+                if (it == bindings.end()) {
+                    return false;
+                }
+                out_binding = it->second;
+                return true;
+            }
+            uint32_t binding_or(const std::string& name, uint32_t fallback) const {
+                auto it = bindings.find(name);
+                return it == bindings.end() ? fallback : it->second;
+            }
         };
 
         class Material : public Component

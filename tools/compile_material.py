@@ -2,19 +2,25 @@
 """Offline material package compiler.
 
 Combines the engine material shader templates with every material's vertex and
-fragment hook source, compiles the fixed variant matrix with glslc, and packs
-the material manifest, parameter layouts and every SPIR-V variant into a
-single .zmat package.
+fragment hook source, compiles the fixed variant matrix with glslc, extracts
+descriptor binding / push constant metadata from the effective (preprocessed)
+shader sources, and packs the material manifest, parameter layouts, binding
+metadata and every SPIR-V variant into a single .zmat package.
 
 Package layout (little-endian), matching MaterialPackage in the engine:
 
-    header        (64 bytes)
-    manifest      (UTF-8 JSON)
-    shader table  (48 bytes * shader_count)
-    param table   (16 bytes * param_count, all shaders)
-    variant table (32 bytes * variant_count, all shaders)
-    string table  (UTF-8 names / keys)
-    blob data     (all SPIR-V blobs, each padded to 4 bytes)
+    header          (64 bytes)
+    manifest        (UTF-8 JSON)
+    shader table    (64 bytes * shader_count, format version 2)
+    param table     (16 bytes * param_count, all shaders)
+    binding table   (24 bytes * binding_count, all variants)
+    push table      (12 bytes * push_count, all variants)
+    variant table   (48 bytes * variant_count, all shaders, format version 2)
+    string table    (UTF-8 names / keys)
+    blob data       (all SPIR-V blobs, each padded to 4 bytes)
+
+Format version 1 packages (48 byte shader entries, 32 byte variant entries,
+no binding metadata) remain readable by the engine runtime.
 
 Usage:
     python tools/compile_material.py --shader-root code/shaders \
@@ -38,13 +44,18 @@ from pathlib import Path
 MARKER = "//__MATERIAL_USER_SOURCE__"
 
 MAGIC = b"ZMAT"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 HEADER_SIZE = 64
-SHADER_ENTRY_SIZE = 48
+SHADER_ENTRY_SIZE = 64
 PARAM_ENTRY_SIZE = 16
-VARIANT_ENTRY_SIZE = 32
+VARIANT_ENTRY_SIZE = 48
+BINDING_ENTRY_SIZE = 24
+PUSH_ENTRY_SIZE = 12
 FLAG_LIT = 1 << 0
 FLAG_HAS_ENV = 1 << 1
+FLAG_VERTEX_STAGE = 1 << 2
+FLAG_FRAGMENT_STAGE = 1 << 3
+HEADER_FLAG_BINDING_METADATA = 1 << 0
 
 STD140_TYPES = {
     "float": (4, 4),
@@ -53,6 +64,7 @@ STD140_TYPES = {
     "vec3": (16, 12),
     "vec4": (16, 16),
     "mat4": (16, 64),
+    "ivec4": (16, 16),
 }
 
 PARAM_TYPE_ID = {
@@ -63,6 +75,26 @@ PARAM_TYPE_ID = {
     "vec4": 4,
     "mat4": 5,
 }
+
+# Must match rhi::DescriptorType.
+DESC_TYPE_SAMPLER = 1
+DESC_TYPE_UNIFORM_BUFFER = 2
+
+# Must match rhi::ShaderStageType bit values.
+STAGE_VERTEX = 1
+STAGE_FRAGMENT = 2
+
+SHADER_STRUCT = struct.Struct("<IHHIIIIIQIHIHH14x")
+VARIANT_STRUCT = struct.Struct("<IHHIIIIIIII8x")
+BINDING_STRUCT = struct.Struct("<IHHHHHHII")
+PUSH_STRUCT = struct.Struct("<III")
+HEADER_STRUCT = struct.Struct("<4sHH" + "I" * 14)
+
+assert SHADER_STRUCT.size == SHADER_ENTRY_SIZE
+assert VARIANT_STRUCT.size == VARIANT_ENTRY_SIZE
+assert BINDING_STRUCT.size == BINDING_ENTRY_SIZE
+assert PUSH_STRUCT.size == PUSH_ENTRY_SIZE
+assert HEADER_STRUCT.size == HEADER_SIZE
 
 
 def find_glslc() -> str:
@@ -88,20 +120,378 @@ def align_up(value: int, alignment: int) -> int:
     return (value + alignment - 1) // alignment * alignment
 
 
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+DIRECTIVE_RE = re.compile(r"^\s*#\s*(\w+)\b(.*)$")
+IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+
+
+def _eval_numeric_expression(expr: str, macros: dict) -> int:
+    """Evaluate a small preprocessor constant expression."""
+    def expand_defined(match):
+        name = match.group(1) or match.group(2)
+        return "1" if name in macros else "0"
+
+    expr = re.sub(
+        r"defined\s*\(\s*([A-Za-z_]\w*)\s*\)|defined\s+([A-Za-z_]\w*)",
+        expand_defined,
+        expr,
+    )
+
+    def replace_ident(match):
+        name = match.group(0)
+        if name in ("and", "or", "not"):
+            return name
+        if name not in macros:
+            return "0"
+        value = macros[name].strip()
+        if not value:
+            return "0"
+        return value
+
+    expr = IDENT_RE.sub(replace_ident, expr)
+    expr = expr.replace("&&", " and ").replace("||", " or ")
+    expr = re.sub(r"(?<![=!<>])!(?!=)", " not ", expr)
+    if not re.fullmatch(r"[0-9a-zA-Z_()+\-*/%<>=&|^~.\s]+", expr):
+        raise ValueError(f"unsupported preprocessor expression: {expr!r}")
+    try:
+        return int(eval(expr, {"__builtins__": {}}, {}))
+    except Exception as error:
+        raise ValueError(
+            f"failed to evaluate preprocessor expression {expr!r}: {error}"
+        )
+
+
+def preprocess_glsl(source: str, macros: dict, include_dirs,
+                    depth: int = 0) -> str:
+    """Minimal GLSL preprocessor used to extract effective binding metadata.
+
+    The runtime does not use this code; it only needs to resolve #include,
+    #define and conditional blocks exactly like glslc does for the fixed
+    variant matrix.
+    """
+    if depth > 16:
+        raise ValueError("shader include depth exceeded")
+
+    lines_out = []
+    # Each stack entry tracks whether any branch has been taken in the current
+    # conditional group and the active state of the enclosing scope.
+    stack = []
+    active = True
+
+    for raw_line in source.splitlines():
+        match = DIRECTIVE_RE.match(raw_line)
+        if not match:
+            if active:
+                lines_out.append(raw_line)
+            continue
+
+        directive = match.group(1)
+        rest = match.group(2).strip()
+
+        if directive in ("version", "extension", "pragma", "line"):
+            continue
+
+        if directive == "define":
+            if not active:
+                continue
+            definition = re.match(r"([A-Za-z_]\w*)(?:\s+(.*))?$", rest)
+            if definition:
+                macros[definition.group(1)] = (definition.group(2) or "").strip()
+        elif directive == "undef":
+            if active and rest:
+                macros.pop(rest.split()[0], None)
+        elif directive in ("ifdef", "ifndef"):
+            name = rest.split()[0] if rest else ""
+            condition = name in macros
+            if directive == "ifndef":
+                condition = not condition
+            parent = active
+            branch = parent and condition
+            stack.append({"parent": parent, "taken": branch, "active": branch})
+            active = branch
+        elif directive == "if":
+            condition = _eval_numeric_expression(rest, macros) if active else False
+            parent = active
+            branch = parent and bool(condition)
+            stack.append({"parent": parent, "taken": branch, "active": branch})
+            active = branch
+        elif directive == "elif":
+            if not stack:
+                raise ValueError("#elif without #if")
+            top = stack[-1]
+            condition = (_eval_numeric_expression(rest, macros)
+                         if top["parent"] else False)
+            branch = top["parent"] and not top["taken"] and bool(condition)
+            top["active"] = branch
+            if branch:
+                top["taken"] = True
+            active = branch
+        elif directive == "else":
+            if not stack:
+                raise ValueError("#else without #if")
+            top = stack[-1]
+            branch = top["parent"] and not top["taken"]
+            top["active"] = branch
+            top["taken"] = True
+            active = branch
+        elif directive == "endif":
+            if not stack:
+                raise ValueError("#endif without #if")
+            top = stack.pop()
+            active = top["parent"]
+        elif directive == "include":
+            if not active:
+                continue
+            include_match = re.match(r'["<]([^">]+)[">]', rest)
+            if not include_match:
+                raise ValueError(f"unsupported #include directive: {rest}")
+            include_name = include_match.group(1)
+            include_path = None
+            for directory in include_dirs:
+                candidate = Path(directory) / include_name
+                if candidate.is_file():
+                    include_path = candidate
+                    break
+            if include_path is None:
+                raise ValueError(f"shader include not found: {include_name}")
+            include_source = strip_comments(include_path.read_text(encoding="utf-8"))
+            lines_out.append(
+                preprocess_glsl(include_source, macros, include_dirs, depth + 1))
+
+    if stack:
+        raise ValueError("unterminated preprocessor conditional")
+    return "\n".join(lines_out)
+
+
+def parse_layout_attrs(body: str) -> dict:
+    attrs = {}
+    for part in body.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" in part:
+            key, value = part.split("=", 1)
+            attrs[key.strip()] = value.strip()
+        else:
+            attrs[part] = ""
+    return attrs
+
+
+def resolve_int(token: str, macros: dict) -> int:
+    token = token.strip()
+    if re.fullmatch(r"[0-9]+", token):
+        return int(token)
+    return _eval_numeric_expression(token, macros)
+
+
+def _read_declaration(text: str, start: int):
+    """Return the declaration following a layout qualifier up to its ';'."""
+    depth = 0
+    index = start
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char == ";" and depth == 0:
+            return text[start:index + 1], index + 1
+        index += 1
+    raise ValueError("unterminated uniform declaration")
+
+
+def _matching_brace(text: str, open_index: int) -> int:
+    depth = 0
+    for index in range(open_index, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    raise ValueError("unterminated uniform block")
+
+
+def _parse_instance(instance: str, macros: dict):
+    instance = instance.strip().rstrip(";").strip()
+    if not instance:
+        return "", 0
+    match = re.match(
+        r"^([A-Za-z_]\w*)\s*(?:\[\s*([^\]]+)\s*\])?\s*$", instance)
+    if not match:
+        raise ValueError(f"unsupported uniform instance declaration: {instance!r}")
+    name, array_size = match.groups()
+    count = resolve_int(array_size, macros) if array_size else 1
+    return name, max(count, 1)
+
+
+def _merge_binding(bindings: list, binding: dict) -> None:
+    for existing in bindings:
+        if (existing["set"] == binding["set"] and
+                existing["binding"] == binding["binding"]):
+            if existing["descriptor_type"] != binding["descriptor_type"]:
+                raise ValueError(
+                    f"conflicting descriptor types for binding "
+                    f"{binding['binding']}")
+            existing["stage_flags"] |= binding["stage_flags"]
+            existing["descriptor_count"] = max(
+                existing["descriptor_count"], binding["descriptor_count"])
+            return
+        if (existing["set"] == binding["set"] and
+                existing["name"] == binding["name"]):
+            raise ValueError(
+                f"duplicate binding name {binding['name']} at different bindings")
+    bindings.append(binding)
+
+
+def extract_bindings(source: str, stage_flag: int, macros: dict) -> list:
+    bindings = []
+    for match in re.finditer(
+            r"\blayout\s*\(([^)]*)\)\s*(uniform|buffer)\b", source):
+        attrs = parse_layout_attrs(match.group(1))
+        if "binding" not in attrs or "push_constant" in attrs:
+            continue
+
+        set_index = resolve_int(attrs.get("set", "0"), macros)
+        binding_index = resolve_int(attrs["binding"], macros)
+        declaration, _ = _read_declaration(source, match.end())
+
+        if "{" in declaration:
+            brace_start = declaration.index("{")
+            brace_end = _matching_brace(declaration, brace_start)
+            block_head = declaration[:brace_start].strip()
+            block_name = block_head.split()[-1] if block_head.split() else ""
+            instance = declaration[brace_end + 1:].strip()
+            name, count = _parse_instance(instance, macros)
+            if not name:
+                name = block_name
+            if not name:
+                raise ValueError(
+                    f"uniform block at binding {binding_index} has no name")
+            desc_type = DESC_TYPE_UNIFORM_BUFFER
+        else:
+            stripped = declaration.strip().rstrip(";").strip()
+            member = re.match(
+                r"^([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*"
+                r"(?:\[\s*([^\]]+)\s*\])?\s*$",
+                stripped,
+            )
+            if not member:
+                continue
+            type_name, name, array_size = member.groups()
+            if type_name in ("sampler2D", "samplerCube", "sampler3D",
+                             "sampler2DArray"):
+                desc_type = DESC_TYPE_SAMPLER
+            else:
+                # Plain uniform variables cannot be bound in a descriptor set
+                # without a block; skip them rather than emitting bogus metadata.
+                continue
+            count = resolve_int(array_size, macros) if array_size else 1
+            count = max(count, 1)
+
+        _merge_binding(bindings, {
+            "name": name,
+            "set": set_index,
+            "binding": binding_index,
+            "descriptor_type": desc_type,
+            "stage_flags": stage_flag,
+            "descriptor_count": count,
+        })
+
+    return bindings
+
+
+def _parse_std140_block_size(block: str, macros: dict) -> int:
+    offset = 0
+    max_alignment = 1
+    for declaration in block.split(";"):
+        declaration = declaration.strip()
+        if not declaration:
+            continue
+        member = re.match(
+            r"^(float|int|vec2|vec3|vec4|mat4|ivec4)\s+([A-Za-z_]\w*)\s*"
+            r"(?:\[\s*([^\]]+)\s*\])?\s*$",
+            declaration,
+        )
+        if not member:
+            raise ValueError(
+                f"unsupported push constant member: {declaration!r}")
+        type_name, _name, array_size = member.groups()
+        alignment, size = STD140_TYPES[type_name]
+        max_alignment = max(max_alignment, alignment)
+        if array_size:
+            count = resolve_int(array_size, macros)
+            stride = align_up(size, alignment)
+            offset = align_up(offset, alignment)
+            offset += stride * max(count, 1)
+        else:
+            offset = align_up(offset, alignment)
+            offset += size
+    return align_up(offset, max_alignment)
+
+
+def extract_push_constants(text: str, stage_flag: int, macros: dict) -> list:
+    ranges = []
+    for match in re.finditer(
+            r"\blayout\s*\(([^)]*)\)\s*(uniform|buffer)\b", text):
+        attrs = parse_layout_attrs(match.group(1))
+        if "push_constant" not in attrs:
+            continue
+        declaration, _ = _read_declaration(text, match.end())
+        if "{" not in declaration:
+            raise ValueError("push constant declaration must be a block")
+        brace_start = declaration.index("{")
+        brace_end = _matching_brace(declaration, brace_start)
+        block = strip_comments(declaration[brace_start + 1:brace_end])
+        size = _parse_std140_block_size(block, macros)
+        ranges.append({
+            "offset": 0,
+            "size": size,
+            "stage_flags": stage_flag,
+        })
+    return ranges
+
+
+def _merge_push_constants(ranges: list) -> list:
+    merged = []
+    for entry in ranges:
+        found = None
+        for existing in merged:
+            if (existing["offset"] == entry["offset"] and
+                    existing["size"] == entry["size"]):
+                found = existing
+                break
+        if found is not None:
+            found["stage_flags"] |= entry["stage_flags"]
+        else:
+            merged.append(dict(entry))
+    merged.sort(key=lambda item: (item["offset"], item["size"]))
+    return merged
+
+
 def parse_material_layout(fragment_source: str):
+    text = strip_comments(fragment_source)
     match = re.search(
-        r"layout\s*\(\s*binding\s*=\s*20\b[^)]*\)\s*uniform\s+MaterialParams\s*"
+        r"layout\s*\(([^)]*)\)\s*uniform\s+MaterialParams\s*"
         r"\{(.*?)\}\s*[A-Za-z_]\w*\s*;",
-        fragment_source,
+        text,
         re.DOTALL,
     )
     if not match:
-        return {"paramBlockSize": 0, "params": []}
+        return {"paramBlockSize": 0, "params": [], "binding": 0}
 
-    block = match.group(1)
-    block = re.sub(r"/\*.*?\*/", "", block, flags=re.DOTALL)
-    block = re.sub(r"//.*", "", block)
+    attrs = parse_layout_attrs(match.group(1))
+    binding = 20
+    if "binding" in attrs:
+        binding = int(resolve_int(attrs["binding"], {}))
 
+    block = match.group(2)
     offset = 0
     max_alignment = 1
     params = []
@@ -126,7 +516,7 @@ def parse_material_layout(fragment_source: str):
         max_alignment = max(max_alignment, alignment)
 
     block_size = align_up(offset, max_alignment)
-    return {"paramBlockSize": block_size, "params": params}
+    return {"paramBlockSize": block_size, "params": params, "binding": binding}
 
 
 def build_source(template: str, user_source: str) -> str:
@@ -231,6 +621,50 @@ def prepare_material(entry, path: Path, index: int, shader_root: Path,
     }
 
 
+def collect_binding_metadata(group, defines, include_dirs):
+    """Preprocess a variant and extract binding / push constant metadata."""
+    initial_macros = {}
+    for define in defines:
+        value = define[2:] if define.startswith("-D") else define
+        if "=" in value:
+            name, macro_value = value.split("=", 1)
+            initial_macros[name] = macro_value
+        else:
+            initial_macros[value] = ""
+
+    vert_macros = dict(initial_macros)
+    frag_macros = dict(initial_macros)
+    vert_source = preprocess_glsl(
+        group["vert_source"], vert_macros, include_dirs)
+    frag_source = preprocess_glsl(
+        group["frag_source"], frag_macros, include_dirs)
+
+    bindings = []
+    for binding in extract_bindings(
+            vert_source, STAGE_VERTEX, vert_macros):
+        _merge_binding(bindings, binding)
+    for binding in extract_bindings(
+            frag_source, STAGE_FRAGMENT, frag_macros):
+        _merge_binding(bindings, binding)
+    bindings.sort(key=lambda item: (
+        item["set"], item["binding"], item["name"]))
+
+    push_constants = _merge_push_constants(
+        extract_push_constants(vert_source, STAGE_VERTEX, vert_macros) +
+        extract_push_constants(frag_source, STAGE_FRAGMENT, frag_macros))
+
+    vert_entry = "main" if re.search(
+        r"\bvoid\s+main\s*\(", vert_source) else "main"
+    frag_entry = "main" if re.search(
+        r"\bvoid\s+main\s*\(", frag_source) else "main"
+    return {
+        "bindings": bindings,
+        "push_constants": push_constants,
+        "vert_entry": vert_entry,
+        "frag_entry": frag_entry,
+    }
+
+
 def compile_variants(group, glslc, include_dirs, tmp_path):
     lit = group["lit"]
     variants = []
@@ -255,6 +689,9 @@ def compile_variants(group, glslc, include_dirs, tmp_path):
                 if vertex_color:
                     defines.append("-DVERTEX_COLOR")
 
+                metadata = collect_binding_metadata(
+                    group, defines, include_dirs)
+
                 vert_output = tmp_path / f"{key}.vert.spv"
                 frag_output = tmp_path / f"{key}.frag.spv"
                 ok = compile_shader(
@@ -272,6 +709,10 @@ def compile_variants(group, glslc, include_dirs, tmp_path):
                     "key": key,
                     "vert": vert_output.read_bytes(),
                     "frag": frag_output.read_bytes(),
+                    "bindings": metadata["bindings"],
+                    "push_constants": metadata["push_constants"],
+                    "vert_entry": metadata["vert_entry"],
+                    "frag_entry": metadata["frag_entry"],
                 })
             if not ok:
                 return None
@@ -304,6 +745,9 @@ def pack_package(groups, manifest_entries) -> bytes:
         key_offset, key_length = strings.add(group["shader_key"])
         params = group["layout"].get("params", [])
         param_block_size = group["layout"].get("paramBlockSize", 0)
+        param_block_binding = group["layout"].get("binding", 0)
+        if param_block_size == 0:
+            param_block_binding = 0
 
         param_entries = []
         for param in params:
@@ -321,14 +765,44 @@ def pack_package(groups, manifest_entries) -> bytes:
             vert_offset, vert_size = add_blob(variant["vert"])
             frag_offset, frag_size = add_blob(variant["frag"])
             v_key_offset, v_key_length = strings.add(variant["key"])
-            variant_entries.append((
-                v_key_offset,
-                v_key_length,
-                vert_offset,
-                vert_size,
-                frag_offset,
-                frag_size,
-            ))
+
+            binding_entries = []
+            for binding in variant["bindings"]:
+                b_name_offset, b_name_length = strings.add(binding["name"])
+                binding_entries.append((
+                    b_name_offset,
+                    b_name_length,
+                    binding["set"],
+                    binding["binding"],
+                    binding["descriptor_type"],
+                    binding["stage_flags"],
+                    binding["descriptor_count"],
+                ))
+
+            push_entries = []
+            for push in variant["push_constants"]:
+                push_entries.append((
+                    push["offset"],
+                    push["size"],
+                    push["stage_flags"],
+                ))
+
+            variant_entries.append({
+                "key_offset": v_key_offset,
+                "key_length": v_key_length,
+                "vert_offset": vert_offset,
+                "vert_size": vert_size,
+                "frag_offset": frag_offset,
+                "frag_size": frag_size,
+                "binding_entries": binding_entries,
+                "push_entries": push_entries,
+            })
+
+        first_variant = group["variants"][0] if group["variants"] else {}
+        vert_entry = first_variant.get("vert_entry", "main")
+        frag_entry = first_variant.get("frag_entry", "main")
+        vert_entry_offset, vert_entry_length = strings.add(vert_entry)
+        frag_entry_offset, frag_entry_length = strings.add(frag_entry)
 
         shader_records.append({
             "key_offset": key_offset,
@@ -336,8 +810,13 @@ def pack_package(groups, manifest_entries) -> bytes:
             "lit": group["lit"],
             "source_hash": group["source_hash"],
             "param_block_size": param_block_size,
+            "param_block_binding": param_block_binding,
             "param_entries": param_entries,
             "variant_entries": variant_entries,
+            "vert_entry_offset": vert_entry_offset,
+            "vert_entry_length": vert_entry_length,
+            "frag_entry_offset": frag_entry_offset,
+            "frag_entry_length": frag_entry_length,
         })
 
     manifest_offset = HEADER_SIZE
@@ -349,6 +828,20 @@ def pack_package(groups, manifest_entries) -> bytes:
     for record in shader_records:
         record["param_offset"] = next_offset
         next_offset += PARAM_ENTRY_SIZE * len(record["param_entries"])
+
+    binding_table_offset = next_offset
+    for record in shader_records:
+        for variant in record["variant_entries"]:
+            variant["binding_offset"] = next_offset
+            variant["binding_count"] = len(variant["binding_entries"])
+            next_offset += BINDING_ENTRY_SIZE * len(variant["binding_entries"])
+
+    push_table_offset = next_offset
+    for record in shader_records:
+        for variant in record["variant_entries"]:
+            variant["push_offset"] = next_offset
+            variant["push_count"] = len(variant["push_entries"])
+            next_offset += PUSH_ENTRY_SIZE * len(variant["push_entries"])
 
     variant_table_offset = next_offset
     for record in shader_records:
@@ -365,21 +858,41 @@ def pack_package(groups, manifest_entries) -> bytes:
             body.extend(struct.pack(
                 "<IHBBII", name_offset, name_length, type_id, 0, offset, size))
     for record in shader_records:
-        for (v_key_offset, v_key_length, vert_offset, vert_size,
-             frag_offset, frag_size) in record["variant_entries"]:
-            body.extend(struct.pack(
-                "<IHHIIIIII", v_key_offset, v_key_length, 0,
-                vert_offset, vert_size, frag_offset, frag_size, 0, 0))
+        for variant in record["variant_entries"]:
+            for (name_offset, name_length, set_index, binding_index,
+                 desc_type, stage_flags, desc_count) in \
+                    variant["binding_entries"]:
+                body.extend(BINDING_STRUCT.pack(
+                    name_offset, name_length, set_index, binding_index,
+                    desc_type, stage_flags, 0, desc_count, 0))
+    for record in shader_records:
+        for variant in record["variant_entries"]:
+            for (offset, size, stage_flags) in variant["push_entries"]:
+                body.extend(PUSH_STRUCT.pack(offset, size, stage_flags))
+    for record in shader_records:
+        for variant in record["variant_entries"]:
+            body.extend(VARIANT_STRUCT.pack(
+                variant["key_offset"],
+                variant["key_length"],
+                0,
+                variant["vert_offset"],
+                variant["vert_size"],
+                variant["frag_offset"],
+                variant["frag_size"],
+                variant["binding_offset"],
+                variant["binding_count"],
+                variant["push_offset"],
+                variant["push_count"],
+            ))
     body.extend(strings.data)
 
-    # Build the shader table now that all offsets are known.
     shader_table = bytearray()
     for record in shader_records:
         flags = 0
         if record["lit"]:
             flags |= FLAG_LIT | FLAG_HAS_ENV
-        shader_table.extend(struct.pack(
-            "<IHHIIIIIQ12s",
+        flags |= FLAG_VERTEX_STAGE | FLAG_FRAGMENT_STAGE
+        shader_table.extend(SHADER_STRUCT.pack(
             record["key_offset"],
             record["key_length"],
             flags,
@@ -389,27 +902,28 @@ def pack_package(groups, manifest_entries) -> bytes:
             record["param_offset"],
             record["variant_offset"],
             record["source_hash"],
-            b"",
+            record["vert_entry_offset"],
+            record["vert_entry_length"],
+            record["frag_entry_offset"],
+            record["frag_entry_length"],
+            record["param_block_binding"],
         ))
 
-    # Layout: header, manifest, shader table, param table, variant table,
-    # string table, padding, blob.
-    header_size = HEADER_SIZE
-    body = bytearray(
+    full_body = bytearray(
         manifest
         + b"\x00" * (shader_table_offset - (manifest_offset + len(manifest)))
         + shader_table
     ) + body
-    body.extend(b"\x00" * (blob_offset - (string_table_offset + len(strings.data))))
-    body.extend(blob)
+    full_body.extend(
+        b"\x00" * (blob_offset - (string_table_offset + len(strings.data))))
+    full_body.extend(blob)
 
-    checksum = zlib.crc32(bytes(body)) & 0xFFFFFFFF
-    header = struct.pack(
-        "<4sHH" + "I" * 14,
+    checksum = zlib.crc32(bytes(full_body)) & 0xFFFFFFFF
+    header = HEADER_STRUCT.pack(
         MAGIC,
         FORMAT_VERSION,
-        header_size,
-        0,
+        HEADER_SIZE,
+        HEADER_FLAG_BINDING_METADATA,
         len(manifest_entries),
         manifest_offset,
         len(manifest),
@@ -425,7 +939,7 @@ def pack_package(groups, manifest_entries) -> bytes:
         0,
     )
     assert len(header) == HEADER_SIZE
-    return bytes(header) + bytes(body)
+    return bytes(header) + bytes(full_body)
 
 
 def compile_package(material_paths, shader_root: Path, output_path: Path,
@@ -472,7 +986,11 @@ def compile_package(material_paths, shader_root: Path, output_path: Path,
     with tempfile.TemporaryDirectory(prefix="zmat_") as tmp_dir:
         tmp_path = Path(tmp_dir)
         for group in groups:
-            variants = compile_variants(group, glslc, include_dirs, tmp_path)
+            try:
+                variants = compile_variants(group, glslc, include_dirs, tmp_path)
+            except ValueError as error:
+                print(f"ERROR: binding metadata extraction failed: {error}")
+                return False
             if variants is None:
                 return False
             group["variants"] = variants
@@ -504,10 +1022,13 @@ def compile_package(material_paths, shader_root: Path, output_path: Path,
     with output_path.open("wb") as package_file:
         package_file.write(data)
 
+    binding_count = sum(
+        len(variant["bindings"])
+        for group in groups for variant in group["variants"])
     print(
         f"OK: {output_path} ({len(manifest_entries)} materials, "
         f"{len(groups)} shaders, {sum(len(g['variants']) for g in groups)} variants, "
-        f"{len(data)} bytes)"
+        f"{binding_count} binding records, {len(data)} bytes)"
     )
     return True
 

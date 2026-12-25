@@ -37,7 +37,6 @@ namespace zr {
 
         class TransmittanceLutRenderer : public QuadRenderer {
             public:
-            virtual CreatePipelineFunc get_pipeline_creator() const override;
             inline void set_sky_render_info(const SkyRenderInfo& info) { 
                 _info = info;
             }
@@ -51,7 +50,6 @@ namespace zr {
 
         class SkyViewLutRenderer : public QuadRenderer {
             public:
-            virtual CreatePipelineFunc get_pipeline_creator() const override;
             inline void set_sky_render_info(const SkyRenderInfo& info) {
                 _info = info;
             }

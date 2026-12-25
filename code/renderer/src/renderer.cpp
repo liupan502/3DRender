@@ -2,6 +2,7 @@
 
 #include <core/render_cache.h>
 #include <core/render_world.h>
+#include <core/pipeline_cache.h>
 #include <core/fg/frame_graph.h>
 #include <core/fg/pipeline_profile.h>
 #include <core/renderers/render_pass_module.h>
@@ -20,6 +21,7 @@ using namespace zr;
 
 struct Renderer::Impl {
     std::unique_ptr<rhi::RHI> rhi;
+    std::unique_ptr<core::PipelineCache> pipeline_cache;
     std::unique_ptr<core::RenderResourceRegistry> registry;
     std::shared_ptr<core::RenderGraph> graph;
     std::unique_ptr<core::RenderPipelineProfile> profile;
@@ -58,6 +60,9 @@ struct Renderer::Impl {
         rhi->wait_idle();
         reset_for_rebuild();
         graph = std::make_shared<core::RenderGraph>(*rhi);
+        if (pipeline_cache) {
+            graph->set_pipeline_cache(pipeline_cache.get());
+        }
         if (!registry) {
             registry = std::make_unique<core::RenderResourceRegistry>(*rhi);
         }
@@ -102,7 +107,9 @@ bool Renderer::init(const NativeWindowHandle& window, const RendererConfig& conf
     if (!_impl->rhi) {
         return false;
     }
+    _impl->rhi->set_pipeline_cache_path(config.pipeline_cache_path);
     _impl->rhi->init(window.window);
+    _impl->pipeline_cache = std::make_unique<core::PipelineCache>(_impl->rhi.get());
     _impl->registry = std::make_unique<core::RenderResourceRegistry>(*_impl->rhi);
 
     const auto swapchain_info = _impl->rhi->get_swapchain_info();
@@ -123,6 +130,7 @@ void Renderer::shutdown() {
                 _impl->rhi->wait_idle();
             }
             _impl->clear_graph();
+            _impl->pipeline_cache.reset();
             _impl->registry.reset();
             _impl->rhi.reset();
         }
@@ -135,6 +143,7 @@ void Renderer::shutdown() {
         _impl->rhi->wait_idle();
     }
     _impl->clear_graph();
+    _impl->pipeline_cache.reset();
     _impl->registry.reset();
     _impl->rhi.reset();
     _impl->profile.reset();

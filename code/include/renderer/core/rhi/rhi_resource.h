@@ -238,6 +238,16 @@ namespace rhi {
         uint32_t height = 0;
     };
 
+    struct PushConstantRange {
+        ShaderStageType stage = ShaderStageType::SST_NONE;
+        uint32_t offset = 0;
+        uint32_t size = 0;
+
+        bool operator==(const PushConstantRange& rhs) const {
+            return stage == rhs.stage && offset == rhs.offset && size == rhs.size;
+        }
+    };
+
     class DescriptorSet;
     class DescriptorSetLayout;
 
@@ -268,6 +278,10 @@ namespace rhi {
         Viewport viewport;
 
         uint32_t subpass = 0;
+
+        std::vector<PushConstantRange> push_constant_ranges;
+        std::string vertex_entry_point{"main"};
+        std::string fragment_entry_point{"main"};
 
         std::shared_ptr<DescriptorSetLayout> descriptor_set_layout;
     };
@@ -341,6 +355,10 @@ namespace rhi {
             return static_cast<uint32_t>(_ci.color_attachments.size());
         }
 
+        const RenderTargetCreateInfo& get_create_info() const {
+            return _ci;
+        }
+
         Extent2D get_extent() const {
             if (!_ci.color_attachments.empty()) {
                 return Extent2D{_ci.color_attachments[0].first.width,
@@ -379,6 +397,13 @@ namespace rhi {
         std::shared_ptr<Buffer> idx_buf;
         std::shared_ptr<DescriptorSet> desc_set;
         IndexFormat index_format = IndexFormat::UINT16;
+
+        // Optional per-draw push constants, uploaded after binding the
+        // pipeline and before recording the draw.
+        const void* push_constant_data = nullptr;
+        uint32_t push_constant_size = 0;
+        uint32_t push_constant_offset = 0;
+        ShaderStageType push_constant_stages = ShaderStageType::SST_NONE;
     };
 
     struct DescriptorBindingInfo {

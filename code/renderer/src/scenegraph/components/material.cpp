@@ -197,6 +197,10 @@ void Material::apply_builtin_shader(bool lit) {
     _shader_desc.params.clear();
     _shader_desc.textures.clear();
     _ability.enable_light = lit ? 1 : 0;
+    // Populate reflected binding metadata from the default package. When the
+    // package is unavailable (for example in a CPU-only test) the shader
+    // descriptor simply keeps an empty binding map.
+    load_shader_entry(nullptr, _shader_desc.shader_key);
     compute_custom_layout_hash();
     bump_version();
 }
@@ -205,7 +209,17 @@ void Material::compute_custom_layout_hash() {
     std::stringstream ss;
     ss << _shader_desc.shader_package << "|" << _shader_desc.shader_key
        << "|" << (_shader_desc.lit ? 1 : 0)
-       << "|" << _shader_desc.param_block_size;
+       << "|" << _shader_desc.param_block_size
+       << "|" << _shader_desc.param_block_binding;
+    std::vector<std::string> binding_names;
+    binding_names.reserve(_shader_desc.bindings.size());
+    for (const auto& pair : _shader_desc.bindings) {
+        binding_names.push_back(pair.first);
+    }
+    std::sort(binding_names.begin(), binding_names.end());
+    for (const auto& name : binding_names) {
+        ss << "|b:" << name << ":" << _shader_desc.bindings.at(name);
+    }
     for (const auto& param : _shader_desc.params) {
         ss << "|p:" << param.name << ":" << static_cast<int>(param.type)
            << ":" << param.offset << ":" << param.size;
@@ -274,12 +288,21 @@ bool Material::load_shader_entry(
 
     const core::MaterialShaderEntry* entry = resolved->get_shader(shader_key);
     if (!entry) {
+        std::cerr << "material shader entry not found: " << shader_key
+                  << " in " << resolved->path() << std::endl;
         return false;
     }
 
     _shader_desc.shader_package = resolved->path();
     _shader_desc.lit = entry->lit();
     _shader_desc.param_block_size = entry->param_block_size();
+    _shader_desc.param_block_binding = entry->param_block_binding();
+    _shader_desc.bindings.clear();
+    for (const auto& binding : entry->bindings()) {
+        _shader_desc.bindings[binding.name] = binding.binding;
+    }
+
+    size_t matched_params = 0;
     for (const auto& info : entry->params()) {
         auto it = std::find_if(_shader_desc.params.begin(), _shader_desc.params.end(),
                                [&](const MaterialParam& param) {
@@ -290,9 +313,21 @@ bool Material::load_shader_entry(
         }
         it->offset = info.offset;
         it->size = info.size;
+        ++matched_params;
         if (info.type <= static_cast<uint8_t>(MaterialParamType::Mat4)) {
             it->type = static_cast<MaterialParamType>(info.type);
         }
+    }
+    if (entry->params().size() != _shader_desc.params.size() ||
+        matched_params != entry->params().size()) {
+        // The .mat parameter list and the compiled shader's std140 block must
+        // agree. Keep the runtime values loaded from the .mat file but report
+        // the mismatch so layout drift is visible during asset builds.
+        std::cerr << "material parameter layout mismatch for shader '"
+                  << shader_key << "' (" << resolved->path()
+                  << "): material declares " << _shader_desc.params.size()
+                  << " params, package declares " << entry->params().size()
+                  << std::endl;
     }
     compute_custom_layout_hash();
     bump_version();
@@ -334,6 +369,7 @@ void Material::set_light_enabled(bool enabled)
         _shader_desc.lit = enabled;
         _shader_desc.shader_key = enabled ? "builtin_lit" : "builtin_unlit";
         _shader_desc.shader_package = core::kDefaultMaterialPackage;
+        load_shader_entry(nullptr, _shader_desc.shader_key);
         compute_custom_layout_hash();
     }
     bump_version();

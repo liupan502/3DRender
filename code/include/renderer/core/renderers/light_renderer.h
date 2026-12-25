@@ -19,7 +19,6 @@ namespace core {
         virtual void declare_pass(FgRenderPass& renderpass, const PassDeclareContext& ctx) override;
         virtual void prepare(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
         virtual void execute(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
-        virtual CreatePipelineFunc get_pipeline_creator() const override;
 
         protected:
         UniformBufferObject create_uniform_buffer_obj(const RenderFrameContext& ctx,
@@ -28,7 +27,8 @@ namespace core {
         std::shared_ptr<Pipeline> get_pipeline(const RenderFrameContext& ctx,
                         const DrawItem& item, const LightInfo& light_info,
                         rhi::SampleCount sample_count, uint32_t color_attachment_count,
-                        int cull_mode_override = -1);
+                        int cull_mode_override = -1,
+                        const rhi::RenderTargetCreateInfo* render_target = nullptr);
 
         private:
         std::shared_ptr<UniformBuffer> _velocity_uniform_buf;

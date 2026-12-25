@@ -18,12 +18,18 @@ static VkDescriptorType desc_type_to_vk(DescriptorType t) {
 }
 
 static VkShaderStageFlags shader_stage_to_vk(ShaderStageType stage) {
-    switch (stage) {
-        case ShaderStageType::SST_VERTEX:   return VK_SHADER_STAGE_VERTEX_BIT;
-        case ShaderStageType::SST_FRAGMENT: return VK_SHADER_STAGE_FRAGMENT_BIT;
-        case ShaderStageType::SST_COMPUTE:  return VK_SHADER_STAGE_COMPUTE_BIT;
-        default:                            return VK_SHADER_STAGE_ALL_GRAPHICS;
+    const uint8_t mask = static_cast<uint8_t>(stage);
+    VkShaderStageFlags flags = 0;
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_VERTEX)) {
+        flags |= VK_SHADER_STAGE_VERTEX_BIT;
     }
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_FRAGMENT)) {
+        flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_COMPUTE)) {
+        flags |= VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    return flags != 0 ? flags : VK_SHADER_STAGE_ALL_GRAPHICS;
 }
 
 VulkanDescriptorSetLayout::VulkanDescriptorSetLayout(VkDevice device, const DescriptorSetLayoutCreateInfo& ci)

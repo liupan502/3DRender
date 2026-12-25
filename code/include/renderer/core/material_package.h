@@ -31,12 +31,31 @@ struct ShaderParamInfo {
     uint32_t size{0};
 };
 
+/// Reflected descriptor binding metadata stored in the package binding table.
+struct ShaderBindingInfo {
+    std::string name;
+    uint16_t set{0};
+    uint16_t binding{0};
+    uint16_t descriptor_type{0};  // matches rhi::DescriptorType
+    uint16_t stage_flags{0};      // matches rhi::ShaderStageType bits
+    uint32_t descriptor_count{0};
+};
+
+/// Reflected push constant range stored in the package push constant table.
+struct ShaderPushConstantInfo {
+    uint32_t offset{0};
+    uint32_t size{0};
+    uint16_t stage_flags{0};  // matches rhi::ShaderStageType bits
+};
+
 /// Views into the package SPIR-V blob for one shader variant.
 struct MaterialShaderVariantView {
     const uint8_t* vert{nullptr};
     uint32_t vert_size{0};
     const uint8_t* frag{nullptr};
     uint32_t frag_size{0};
+    const std::vector<ShaderBindingInfo>* bindings{nullptr};
+    const std::vector<ShaderPushConstantInfo>* push_constants{nullptr};
 };
 
 class MaterialPackage;
@@ -47,8 +66,19 @@ public:
     bool lit() const { return _lit; }
     bool has_environment() const { return _has_env; }
     uint32_t param_block_size() const { return _param_block_size; }
+    uint32_t param_block_binding() const { return _param_block_binding; }
     const std::vector<ShaderParamInfo>& params() const { return _params; }
     uint64_t source_hash() const { return _source_hash; }
+
+    bool has_vertex_stage() const { return _has_vertex_stage; }
+    bool has_fragment_stage() const { return _has_fragment_stage; }
+    const std::string& vertex_entry_point() const { return _vert_entry; }
+    const std::string& fragment_entry_point() const { return _frag_entry; }
+
+    /// Union of reflected bindings across all variants of this shader.
+    const std::vector<ShaderBindingInfo>& bindings() const { return _bindings; }
+    /// Find a reflected binding number by name (returns false when absent).
+    bool find_binding(const std::string& name, uint32_t& out_binding) const;
 
     /// Look up a variant by its key (e.g. "lit1_sk0_env0_vc0").
     bool get_variant(const std::string& key,
@@ -62,13 +92,21 @@ private:
         uint32_t vert_size{0};
         uint32_t frag_offset{0};
         uint32_t frag_size{0};
+        std::vector<ShaderBindingInfo> bindings;
+        std::vector<ShaderPushConstantInfo> push_constants;
     };
 
     bool _lit{false};
     bool _has_env{false};
     uint32_t _param_block_size{0};
+    uint32_t _param_block_binding{0};
     uint64_t _source_hash{0};
+    bool _has_vertex_stage{true};
+    bool _has_fragment_stage{true};
+    std::string _vert_entry{"main"};
+    std::string _frag_entry{"main"};
     std::vector<ShaderParamInfo> _params;
+    std::vector<ShaderBindingInfo> _bindings;
     std::vector<std::pair<std::string, VariantEntry>> _variants;
     const uint8_t* _blob{nullptr};
     uint32_t _blob_size{0};
@@ -82,11 +120,15 @@ private:
 class MaterialPackage {
 public:
     /// Load (or fetch from cache) a .zmat package. `path` is relative to
-    /// FileHelper::assert_base_dir.
-    static std::shared_ptr<const MaterialPackage> load(const std::string& path);
+    /// FileHelper::assert_base_dir. When `error` is non-null it receives a
+    /// human readable reason on failure.
+    static std::shared_ptr<const MaterialPackage> load(
+        const std::string& path, std::string* error = nullptr);
 
     bool valid() const { return _valid; }
     const std::string& path() const { return _path; }
+    uint16_t format_version() const { return _format_version; }
+    bool has_binding_metadata() const { return _has_binding_metadata; }
 
     /// Material manifest entries (JSON array under "materials").
     const Json::Value& materials() const { return _materials; }
@@ -95,7 +137,7 @@ public:
     const MaterialShaderEntry* get_shader(const std::string& key) const;
 
 private:
-    bool parse();
+    bool parse(std::string* error);
 
     std::string _path;
 
@@ -106,6 +148,8 @@ private:
     uint32_t _size{0};
 
     bool _valid{false};
+    uint16_t _format_version{0};
+    bool _has_binding_metadata{false};
     Json::Value _materials;
     std::unordered_map<std::string, MaterialShaderEntry> _shaders;
 };

@@ -2,6 +2,7 @@
 #include <core/fg/fg_render_pass.h>
 #include <core/buffer.h>
 #include <core/descriptor.h>
+#include <core/pipeline_cache.h>
 
 using namespace zr::core;
 
@@ -39,90 +40,57 @@ void TransmittanceLutRenderer::prepare_desc(const RenderFrameContext& ctx, FgRen
                                             const PassResources& res) {
     auto& state = render_pass.gpu_state();
     if (!state.descriptor_set) {
-        state.pipeline = ctx.pipeline_mgr->get_pipeline(LightInfo(), nullptr,
-                                    std::vector<std::vector<sg::VertexAttribute>>(),
-                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
-                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
-        state.descriptor_set = state.pipeline->get_available_desc_set();
+        state.pipeline = acquire_pipeline(
+            ctx, res, "sky_transmittance",
+            "shaders/spv/sky_atmosphere_transmittance.frag.spv",
+            shader_layouts::sky_transmittance());
+        if (state.pipeline) {
+            state.descriptor_set = state.pipeline->get_available_desc_set();
+        }
+    }
+    if (!state.descriptor_set) {
+        return;
     }
 
     if (!_sky_render_info_uniform_buf) {
         _sky_render_info_uniform_buf = std::make_shared<UniformBuffer>(*ctx.rhi, 0, sizeof(SkyRenderInfo));
     }
     _sky_render_info_uniform_buf->update((const uint8_t*)(&_info), sizeof(SkyRenderInfo));
-    state.descriptor_set->update_desc_set_buffer({_sky_render_info_uniform_buf});
+    state.descriptor_set->update_desc_set_buffer_named(
+        shader_layouts::kSkyRenderInfo, {_sky_render_info_uniform_buf});
 
     reset_viewport(render_pass);
-}
-
-CreatePipelineFunc TransmittanceLutRenderer::get_pipeline_creator() const {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) -> std::shared_ptr<Pipeline> {
-        std::map<std::string, std::string> shader_path_map;
-        shader_path_map.insert({"vert", "shaders/quad.vert"});  
-        shader_path_map.insert({"frag", "shaders/sky_atmosphere_transmittance.frag"});
-
-std::vector<rhi::DescriptorBindingInfo> binding_infos; 
-        rhi::DescriptorBindingInfo binding_info0{};
-        binding_info0.binding_idx = 0;
-        binding_info0.desc_count = 1;
-        binding_info0.desc_type = rhi::DescriptorType::DT_UNIFORM_BUFFER;
-        binding_info0.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info0);
-
-return std::make_shared<QuadPipeline>(rhi, feature, shader_path_map, binding_infos);
-    };
-    return cp;
-}
-
-CreatePipelineFunc SkyViewLutRenderer::get_pipeline_creator() const {
-    CreatePipelineFunc cp = [](rhi::RHI& rhi, PipelineFeature feature) -> std::shared_ptr<Pipeline> {
-        std::map<std::string, std::string> shader_path_map;
-        shader_path_map.insert({"vert", "shaders/quad.vert"});  
-        shader_path_map.insert({"frag", "shaders/sky_atmosphere_sky_view.frag"});
-
-        std::vector<rhi::DescriptorBindingInfo> binding_infos;
-
-        rhi::DescriptorBindingInfo binding_info0{};
-        binding_info0.binding_idx = 0;
-        binding_info0.desc_count = 1;
-        binding_info0.desc_type = rhi::DescriptorType::DT_UNIFORM_BUFFER;
-        binding_info0.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info0);
-
-        rhi::DescriptorBindingInfo binding_info1{};
-        binding_info1.binding_idx = 1;
-        binding_info1.desc_count = 1;
-        binding_info1.desc_type = rhi::DescriptorType::DT_SAMPLER_2D;
-        binding_info1.shader_stage = rhi::ShaderStageType::SST_FRAGMENT;
-        binding_infos.emplace_back(binding_info1);
-
-        return std::make_shared<QuadPipeline>(rhi, feature, shader_path_map, binding_infos);
-    };
-    return cp;
 }
 
 void SkyViewLutRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderPass& render_pass,
                                       const PassResources& res) {
     auto& state = render_pass.gpu_state();
     if (!state.descriptor_set) {
-        state.pipeline = ctx.pipeline_mgr->get_pipeline(LightInfo(), nullptr,
-                                    std::vector<std::vector<sg::VertexAttribute>>(),
-                                    res.render_target ? res.render_target->get_sample_count() : rhi::SampleCount::SC_COUNT_1,
-                                    res.render_target ? res.render_target->get_color_attachment_count() : 1);
-        state.descriptor_set = state.pipeline->get_available_desc_set();
+        state.pipeline = acquire_pipeline(
+            ctx, res, "sky_view",
+            "shaders/spv/sky_atmosphere_sky_view.frag.spv",
+            shader_layouts::sky_view());
+        if (state.pipeline) {
+            state.descriptor_set = state.pipeline->get_available_desc_set();
+        }
+    }
+    if (!state.descriptor_set) {
+        return;
     }
 
     if (!_sky_render_info_uniform_buf) {
         _sky_render_info_uniform_buf = std::make_shared<UniformBuffer>(*ctx.rhi, 0, sizeof(SkyRenderInfo));
     }
     _sky_render_info_uniform_buf->update((const uint8_t*)(&_info), sizeof(SkyRenderInfo));
-    state.descriptor_set->update_desc_set_buffer({_sky_render_info_uniform_buf});
+    state.descriptor_set->update_desc_set_buffer_named(
+        shader_layouts::kSkyRenderInfo, {_sky_render_info_uniform_buf});
 
     if (!res.input_textures.empty()) {
         if (!state.sampler && ctx.rhi) {
             state.sampler = ctx.rhi->create_sample_state({});
         }
-        state.descriptor_set->update_desc_set_texture(state.sampler, res.input_textures[0], 1);
+        state.descriptor_set->update_desc_set_texture_named(
+            shader_layouts::kSkyTransmittance, state.sampler, res.input_textures[0]);
     }
 
     reset_viewport(render_pass);  

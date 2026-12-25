@@ -6,6 +6,8 @@
 #include <rhi/vulkan/vulkan_render_target.h>
 #include <rhi/vulkan/vulkan_descriptor.h>
 #include <rhi/vulkan/vulkan_upload_manager.h>
+#include <core/pipeline_cache.h>
+#include <utils/log.h>
 #include <core/device.h>
 #include <core/vk_common.h>
 #include <core/command_pool.h>
@@ -111,6 +113,21 @@ RenderPassKey::AttDesc make_attachment_key(const AttachmentInfo& info, bool is_d
     return desc;
 }
 
+VkShaderStageFlags shader_stage_mask_to_vk(ShaderStageType stage) {
+    const uint8_t mask = static_cast<uint8_t>(stage);
+    VkShaderStageFlags flags = 0;
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_VERTEX)) {
+        flags |= VK_SHADER_STAGE_VERTEX_BIT;
+    }
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_FRAGMENT)) {
+        flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    if (mask & static_cast<uint8_t>(ShaderStageType::SST_COMPUTE)) {
+        flags |= VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    return flags != 0 ? flags : VK_SHADER_STAGE_ALL_GRAPHICS;
+}
+
 } // anonymous namespace
 
 VulkanRHI::~VulkanRHI()
@@ -150,6 +167,81 @@ void VulkanRHI::wait_idle() {
         return;
     }
     vkDeviceWaitIdle(_context->get_device()->get_device());
+}
+
+void VulkanRHI::set_pipeline_cache_path(const std::string& path) {
+    const bool initialized = _context && _context->get_device();
+    if (initialized) {
+        destroy_pipeline_cache();
+    }
+    _pipeline_cache_path = path;
+    if (initialized) {
+        create_pipeline_cache();
+    }
+}
+
+void VulkanRHI::create_pipeline_cache() {
+    if (!_context || !_context->get_device()) {
+        return;
+    }
+    const VkDevice device = _context->get_device()->get_device();
+    std::vector<uint8_t> initial_data;
+    if (!_pipeline_cache_path.empty()) {
+        std::string error;
+        if (!zr::core::PipelineBlob::load(_pipeline_cache_path, initial_data, &error)) {
+            if (error.find("not found") == std::string::npos) {
+                LOGW("pipeline cache load skipped: %s", error.c_str());
+            }
+        }
+    }
+
+    VkPipelineCacheCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    ci.initialDataSize = initial_data.size();
+    ci.pInitialData = initial_data.empty() ? nullptr : initial_data.data();
+
+    VkResult result = vkCreatePipelineCache(device, &ci, nullptr, &_pipeline_cache);
+    if (result != VK_SUCCESS && !initial_data.empty()) {
+        // Corrupt or incompatible cache blob: start from an empty cache instead
+        // of failing renderer initialization.
+        ci.initialDataSize = 0;
+        ci.pInitialData = nullptr;
+        result = vkCreatePipelineCache(device, &ci, nullptr, &_pipeline_cache);
+    }
+    if (result != VK_SUCCESS) {
+        _pipeline_cache = VK_NULL_HANDLE;
+        LOGW("failed to create Vulkan pipeline cache: %d", static_cast<int>(result));
+    }
+}
+
+void VulkanRHI::flush_pipeline_cache() {
+    if (!_context || !_context->get_device() ||
+        _pipeline_cache == VK_NULL_HANDLE || _pipeline_cache_path.empty()) {
+        return;
+    }
+    const VkDevice device = _context->get_device()->get_device();
+    size_t data_size = 0;
+    VkResult result = vkGetPipelineCacheData(device, _pipeline_cache, &data_size, nullptr);
+    if (result != VK_SUCCESS || data_size == 0) {
+        return;
+    }
+    std::vector<uint8_t> data(data_size);
+    result = vkGetPipelineCacheData(device, _pipeline_cache, &data_size, data.data());
+    if (result != VK_SUCCESS || data_size == 0) {
+        return;
+    }
+    std::string error;
+    if (!zr::core::PipelineBlob::save(_pipeline_cache_path, data.data(), data_size, &error)) {
+        LOGW("pipeline cache save failed: %s", error.c_str());
+    }
+}
+
+void VulkanRHI::destroy_pipeline_cache() {
+    if (_pipeline_cache != VK_NULL_HANDLE && _context && _context->get_device()) {
+        flush_pipeline_cache();
+        vkDestroyPipelineCache(_context->get_device()->get_device(), _pipeline_cache, nullptr);
+    }
+    _pipeline_cache = VK_NULL_HANDLE;
 }
 
 void VulkanRHI::create_frame_sync() {
@@ -451,6 +543,7 @@ void VulkanRHI::init(const void* window)
     (void)window;
 #endif
     create_frame_sync();
+    create_pipeline_cache();
     _upload_manager = std::make_unique<vulkan::VulkanUploadManager>(_context);
     _upload_manager->init();
     auto swapchain = _context->get_swapchain();
@@ -470,6 +563,7 @@ void VulkanRHI::destroy()
     if (_context && _context->get_device()) {
         vkDeviceWaitIdle(_context->get_device()->get_device());
         _context->flush_retired();
+        destroy_pipeline_cache();
         if (_upload_manager) {
             _upload_manager->destroy();
             _upload_manager.reset();
@@ -866,9 +960,17 @@ void VulkanRHI::draw(GraphicsPipelineRef pipeline, const RenderPrimitive& primit
     uint32_t const indexOffset, uint32_t const indexCount, uint32_t const instanceCount) {
 
     auto vk_pipeline = std::static_pointer_cast<vulkan::VulkanGraphicsPipeline>(pipeline);
-    VkPipeline vk_pipeline_handle = vk_pipeline->get_or_create(_current_render_pass, _current_subpass);
+    VkPipeline vk_pipeline_handle = vk_pipeline->get_or_create(
+        _current_render_pass, _current_subpass, _pipeline_cache);
 
     vkCmdBindPipeline(_cmd_buf->get(), VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_handle);
+
+    if (primitive.push_constant_data && primitive.push_constant_size > 0) {
+        vkCmdPushConstants(_cmd_buf->get(), vk_pipeline->get_layout(),
+            shader_stage_mask_to_vk(primitive.push_constant_stages),
+            primitive.push_constant_offset, primitive.push_constant_size,
+            primitive.push_constant_data);
+    }
 
     if (primitive.desc_set) {
         auto vk_desc = std::static_pointer_cast<vulkan::VulkanDescriptorSet>(primitive.desc_set);

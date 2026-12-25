@@ -7,7 +7,7 @@
 
 using namespace zr::utils;
 
-std::string ShaderGenerator::compute_variant_key(core::PipelineFeature& feature) {
+std::string ShaderGenerator::compute_variant_key(const core::PipelineFeature& feature) {
     auto light_info = feature.get_light_info();
     auto ability = feature.get_material_ability();
     const bool lit = feature.get_custom_shader_desc().lit;

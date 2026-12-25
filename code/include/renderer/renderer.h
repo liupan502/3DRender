@@ -21,6 +21,9 @@ namespace zr {
         uint32_t frames_in_flight = 2;
         bool enable_validation = true;
         std::string profile = "default";
+        /// Path for the persistent Vulkan pipeline cache blob. Empty disables
+        /// persistence.
+        std::string pipeline_cache_path;
     };
 
     enum class FrameResult {
