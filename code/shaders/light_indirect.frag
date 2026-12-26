@@ -43,7 +43,9 @@ void evaluate_ibl(const vec3 n, const vec3 v, const vec3 f0,
     vec3 r = reflect(-v, -n);
     vec3 fr = e * prefiltered_radiance(r, roughness); 
     vec3 fd = base_color.xyz * compute_irradiance_spherical_harmoics(-n) * (1.0 - e)  * fd_lambert();
-    color = color + (fd + fr) * 0.18f;
+    // Environment maps already store linear radiance/irradiance, so apply
+    // the indirect contribution at full physical scale.
+    color = color + (fd + fr);
 }
 
 
