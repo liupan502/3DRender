@@ -187,6 +187,7 @@ namespace rhi {
     struct SampleStateCreateInfo {
         SamplerFilterType min_filter_type = SamplerFilterType::SF_LINEAR;
         SamplerFilterType mag_filter_type = SamplerFilterType::SF_LINEAR;
+        SamplerMipmapMode mipmap_mode = SamplerMipmapMode::SMM_NEAREST;
         SamplerAddressMode address_u = SamplerAddressMode::SAM_REPEAT;
         SamplerAddressMode address_v = SamplerAddressMode::SAM_REPEAT;
         SamplerAddressMode address_w = SamplerAddressMode::SAM_REPEAT;

@@ -142,6 +142,7 @@ public:
 
 private:
     static VkFilter filter_type_to_vk(SamplerFilterType type);
+    static VkSamplerMipmapMode mipmap_mode_to_vk(SamplerMipmapMode mode);
     static VkSamplerAddressMode address_mode_to_vk(SamplerAddressMode mode);
     static VkCompareOp compare_function_to_vk(SamplerCompareFunction scf);
 

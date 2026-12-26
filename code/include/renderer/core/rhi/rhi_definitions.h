@@ -11,6 +11,12 @@ namespace rhi{
         SF_ANISOTROPIC_LINEAR
     };
 
+    enum SamplerMipmapMode
+    {
+        SMM_NEAREST = 0,
+        SMM_LINEAR = 1
+    };
+
     enum SamplerAddressMode
     {
         SAM_REPEAT,
@@ -165,6 +171,17 @@ namespace rhi{
 
     inline bool sampler_compare_enable(SamplerCompareFunction scf) noexcept {
         return scf != SamplerCompareFunction::SCF_NEVER;
+    }
+
+    /// Resolve the effective mipmap filtering mode for a sampler request.
+    /// A maximum LOD of zero (or less) disables mip selection entirely, so
+    /// the inter-level filter falls back to nearest while level 0 is sampled.
+    inline SamplerMipmapMode resolve_sampler_mipmap_mode(
+            SamplerMipmapMode mode, float max_lod) noexcept {
+        if (max_lod <= 0.0f) {
+            return SamplerMipmapMode::SMM_NEAREST;
+        }
+        return mode;
     }
 
     inline CompareOp sampler_compare_function_to_compare_op(

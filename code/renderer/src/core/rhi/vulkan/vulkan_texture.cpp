@@ -685,6 +685,14 @@ VkFilter VulkanSampleState::filter_type_to_vk(SamplerFilterType type) {
     }
 }
 
+VkSamplerMipmapMode VulkanSampleState::mipmap_mode_to_vk(SamplerMipmapMode mode) {
+    switch (mode) {
+        case SamplerMipmapMode::SMM_NEAREST: return VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        case SamplerMipmapMode::SMM_LINEAR:  return VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        default:                             return VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    }
+}
+
 VkSamplerAddressMode VulkanSampleState::address_mode_to_vk(SamplerAddressMode mode) {
     switch (mode) {
         case SamplerAddressMode::SAM_REPEAT:        return VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -743,13 +751,17 @@ VulkanSampleState::VulkanSampleState(std::shared_ptr<zr::RenderContext> context,
     const bool compare_enable = sampler_compare_enable(create_info.scf);
     ci.compareEnable = compare_enable ? VK_TRUE : VK_FALSE;
     ci.compareOp = compare_function_to_vk(create_info.scf);
-    ci.minLod = create_info.min_mip_level;
-    ci.maxLod = create_info.max_mip_level;
+    const float max_lod = create_info.max_mip_level > 0.0f
+        ? create_info.max_mip_level : 0.0f;
+    ci.minLod = create_info.min_mip_level > 0.0f
+        ? std::min(create_info.min_mip_level, max_lod) : 0.0f;
+    ci.maxLod = max_lod;
     ci.borderColor = sampler_border_color_to_vk(
         resolve_sampler_border_color(create_info.border_color, compare_enable));
     ci.unnormalizedCoordinates = VK_FALSE;
 
-    ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    ci.mipmapMode = mipmap_mode_to_vk(
+        resolve_sampler_mipmap_mode(create_info.mipmap_mode, max_lod));
     
     vkCreateSampler(device->get_device(), &ci, nullptr, &_vk_sampler);
 }

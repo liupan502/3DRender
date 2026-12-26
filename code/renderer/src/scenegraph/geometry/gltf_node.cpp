@@ -150,6 +150,131 @@ bool is_unsupported_required_extension(const char* extension) {
     return false;
 }
 
+// glTF sampler enum values (OpenGL constants stored directly by cgltf).
+constexpr int kGltfWrapRepeat = 10497;
+constexpr int kGltfWrapClampToEdge = 33071;
+constexpr int kGltfWrapMirroredRepeat = 33648;
+constexpr int kGltfFilterNearest = 9728;
+constexpr int kGltfFilterLinear = 9729;
+constexpr int kGltfFilterNearestMipmapNearest = 9984;
+constexpr int kGltfFilterLinearMipmapNearest = 9985;
+constexpr int kGltfFilterNearestMipmapLinear = 9986;
+constexpr int kGltfFilterLinearMipmapLinear = 9987;
+
+rhi::SamplerAddressMode gltf_wrap_mode_to_sampler(int wrap_mode,
+                                                  rhi::SamplerAddressMode fallback) {
+    switch (wrap_mode) {
+        case kGltfWrapClampToEdge:    return rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+        case kGltfWrapMirroredRepeat: return rhi::SamplerAddressMode::SAM_MIRROR_REPEAT;
+        case kGltfWrapRepeat:         return rhi::SamplerAddressMode::SAM_REPEAT;
+        default:                      return fallback;
+    }
+}
+
+zr::sg::Texture::TextureSamplerConfig gltf_sampler_to_config(const cgltf_sampler* sampler) {
+    zr::sg::Texture::TextureSamplerConfig config;
+    // glTF default sampler: REPEAT wrapping and LINEAR min/mag filters.
+    // A plain LINEAR min filter does not request mipmaps, so the default
+    // configuration clamps the maximum LOD to level 0.
+    config.wrap_u = rhi::SamplerAddressMode::SAM_REPEAT;
+    config.wrap_v = rhi::SamplerAddressMode::SAM_REPEAT;
+    config.wrap_w = rhi::SamplerAddressMode::SAM_REPEAT;
+    config.mag_filter = rhi::SamplerFilterType::SF_LINEAR;
+    config.min_filter = rhi::SamplerFilterType::SF_LINEAR;
+    config.mipmap_mode = rhi::SamplerMipmapMode::SMM_NEAREST;
+    config.max_mip_level = 0.0f;
+
+    if (!sampler) {
+        return config;
+    }
+
+    if (sampler->wrap_s != 0) {
+        config.wrap_u = gltf_wrap_mode_to_sampler(
+            sampler->wrap_s, rhi::SamplerAddressMode::SAM_REPEAT);
+    }
+    if (sampler->wrap_t != 0) {
+        config.wrap_v = gltf_wrap_mode_to_sampler(
+            sampler->wrap_t, rhi::SamplerAddressMode::SAM_REPEAT);
+    }
+    // glTF 2.0 only defines wrapS/wrapT; wrap_w keeps the REPEAT default.
+
+    switch (sampler->mag_filter) {
+        case kGltfFilterNearest:
+            config.mag_filter = rhi::SamplerFilterType::SF_NEAREST;
+            break;
+        case kGltfFilterLinear:
+        default:
+            config.mag_filter = rhi::SamplerFilterType::SF_LINEAR;
+            break;
+    }
+
+    switch (sampler->min_filter) {
+        case kGltfFilterNearest:
+            config.min_filter = rhi::SamplerFilterType::SF_NEAREST;
+            config.mipmap_mode = rhi::SamplerMipmapMode::SMM_NEAREST;
+            config.max_mip_level = 0.0f;
+            break;
+        case kGltfFilterLinear:
+        case 0:
+            config.min_filter = rhi::SamplerFilterType::SF_LINEAR;
+            config.mipmap_mode = rhi::SamplerMipmapMode::SMM_NEAREST;
+            config.max_mip_level = 0.0f;
+            break;
+        case kGltfFilterNearestMipmapNearest:
+            config.min_filter = rhi::SamplerFilterType::SF_NEAREST;
+            config.mipmap_mode = rhi::SamplerMipmapMode::SMM_NEAREST;
+            config.max_mip_level = 1000.0f;
+            break;
+        case kGltfFilterLinearMipmapNearest:
+            config.min_filter = rhi::SamplerFilterType::SF_LINEAR;
+            config.mipmap_mode = rhi::SamplerMipmapMode::SMM_NEAREST;
+            config.max_mip_level = 1000.0f;
+            break;
+        case kGltfFilterNearestMipmapLinear:
+            config.min_filter = rhi::SamplerFilterType::SF_NEAREST;
+            config.mipmap_mode = rhi::SamplerMipmapMode::SMM_LINEAR;
+            config.max_mip_level = 1000.0f;
+            break;
+        case kGltfFilterLinearMipmapLinear:
+            config.min_filter = rhi::SamplerFilterType::SF_LINEAR;
+            config.mipmap_mode = rhi::SamplerMipmapMode::SMM_LINEAR;
+            config.max_mip_level = 1000.0f;
+            break;
+        default:
+            config.min_filter = rhi::SamplerFilterType::SF_LINEAR;
+            config.mipmap_mode = rhi::SamplerMipmapMode::SMM_NEAREST;
+            config.max_mip_level = 0.0f;
+            break;
+    }
+    return config;
+}
+
+uint32_t compute_full_mip_level_count(const zr::sg::Texture& texture) {
+    if (!texture.has_content()) {
+        return 1;
+    }
+    const auto& contents = texture.contents();
+    if (texture.active_index() >= contents.size()) {
+        return 1;
+    }
+    const auto& images = contents[texture.active_index()].img_data_infos;
+    if (images.empty()) {
+        return 1;
+    }
+    uint32_t max_dim = 1;
+    for (const auto& image : images) {
+        const uint32_t width = image.width > 0 ? static_cast<uint32_t>(image.width) : 1u;
+        const uint32_t height = image.height > 0 ? static_cast<uint32_t>(image.height) : 1u;
+        max_dim = std::max(max_dim, std::max(width, height));
+    }
+    uint32_t levels = 1;
+    while (max_dim > 1) {
+        max_dim >>= 1;
+        ++levels;
+    }
+    return levels;
+}
+
 }  // namespace
 
 GltfNode::GltfNode(const std::string& path, const std::string& material_file_path, const std::string& name) : Node(name) {
@@ -1316,6 +1441,8 @@ std::shared_ptr<Texture> GltfNode::get_texture(cgltf_texture* gltf_tex) {
         return nullptr;
     }
     cgltf_image* gltf_img = gltf_tex->image;
+    const zr::sg::Texture::TextureSamplerConfig sampler_config =
+        gltf_sampler_to_config(gltf_tex->sampler);
     std::stringstream key_stream;
     if (gltf_img->buffer_view) {
         key_stream << "buffer_view:" << static_cast<const void*>(gltf_img->buffer_view);
@@ -1324,6 +1451,17 @@ std::shared_ptr<Texture> GltfNode::get_texture(cgltf_texture* gltf_tex) {
     } else {
         key_stream << "image:" << static_cast<const void*>(gltf_img);
     }
+    // Sampler settings are part of the cache identity so the same image used
+    // with different samplers produces distinct textures.
+    key_stream << "|sampler:"
+               << static_cast<int>(sampler_config.wrap_u) << ","
+               << static_cast<int>(sampler_config.wrap_v) << ","
+               << static_cast<int>(sampler_config.wrap_w) << ","
+               << static_cast<int>(sampler_config.min_filter) << ","
+               << static_cast<int>(sampler_config.mag_filter) << ","
+               << static_cast<int>(sampler_config.mipmap_mode) << ","
+               << sampler_config.min_mip_level << ","
+               << sampler_config.max_mip_level;
     const std::string cache_key = key_stream.str();
     auto cached = _tex_map.find(cache_key);
     if (cached != _tex_map.end()) {
@@ -1374,6 +1512,16 @@ std::shared_ptr<Texture> GltfNode::get_texture(cgltf_texture* gltf_tex) {
         }
         _tex_map[cache_key] = nullptr;
         return nullptr;
+    }
+    texture->set_sampler_config(sampler_config);
+    if (texture->has_content()) {
+        const auto& contents = texture->contents();
+        if (texture->active_index() < contents.size() &&
+            contents[texture->active_index()].st == rhi::TextureType::Texture2D) {
+            // Request the full mip chain; only level 0 is uploaded and the
+            // backend generates the remaining levels via blits.
+            texture->set_mipmap_level_count(compute_full_mip_level_count(*texture));
+        }
     }
     _tex_map[cache_key] = texture;
     return texture;

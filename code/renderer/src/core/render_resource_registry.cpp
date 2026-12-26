@@ -69,6 +69,22 @@ bool same_texture_create_info(const rhi::TextureCreateInfo& lhs,
            lhs.flags == rhs.flags;
 }
 
+bool same_sampler_create_info(const rhi::SampleStateCreateInfo& lhs,
+                              const rhi::SampleStateCreateInfo& rhs) {
+    return lhs.min_filter_type == rhs.min_filter_type &&
+           lhs.mag_filter_type == rhs.mag_filter_type &&
+           lhs.mipmap_mode == rhs.mipmap_mode &&
+           lhs.address_u == rhs.address_u &&
+           lhs.address_v == rhs.address_v &&
+           lhs.address_w == rhs.address_w &&
+           lhs.mip_bias == rhs.mip_bias &&
+           lhs.max_anisotropy == rhs.max_anisotropy &&
+           lhs.min_mip_level == rhs.min_mip_level &&
+           lhs.max_mip_level == rhs.max_mip_level &&
+           lhs.border_color == rhs.border_color &&
+           lhs.scf == rhs.scf;
+}
+
 }  // namespace
 
 struct RenderResourceRegistry::Impl {
@@ -103,9 +119,11 @@ struct RenderResourceRegistry::Impl {
         rhi::TextureRef texture;
         rhi::SampleStateRef sampler;
         rhi::TextureCreateInfo create_info;
+        rhi::SampleStateCreateInfo sampler_ci;
         uint32_t version{0};
         uint32_t active_idx{0};
         bool has_create_info{false};
+        bool has_sampler_ci{false};
         bool initialized{false};
         bool external{false};
     };
@@ -462,9 +480,23 @@ struct RenderResourceRegistry::Impl {
             state.has_create_info = true;
         }
 
-        if (!state.sampler) {
-            rhi::SampleStateCreateInfo sampler_ci;
+        rhi::SampleStateCreateInfo sampler_ci;
+        const auto& sampler_config = texture.sampler_config();
+        sampler_ci.min_filter_type = sampler_config.min_filter;
+        sampler_ci.mag_filter_type = sampler_config.mag_filter;
+        sampler_ci.mipmap_mode = rhi::resolve_sampler_mipmap_mode(
+            sampler_config.mipmap_mode, sampler_config.max_mip_level);
+        sampler_ci.address_u = sampler_config.wrap_u;
+        sampler_ci.address_v = sampler_config.wrap_v;
+        sampler_ci.address_w = sampler_config.wrap_w;
+        sampler_ci.min_mip_level = sampler_config.min_mip_level;
+        sampler_ci.max_mip_level = sampler_config.max_mip_level > 0.0f
+            ? sampler_config.max_mip_level : 0.0f;
+        if (!state.sampler || !state.has_sampler_ci ||
+            !same_sampler_create_info(state.sampler_ci, sampler_ci)) {
             state.sampler = rhi.create_sample_state(sampler_ci);
+            state.sampler_ci = sampler_ci;
+            state.has_sampler_ci = true;
         }
 
         const bool cubemap = content.st == rhi::TextureType::TextureCube ||

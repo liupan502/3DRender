@@ -28,6 +28,29 @@ bool load_texture_content(const std::string& path, std::string& out) {
 
 Texture::Texture() : _object_id(next_texture_object_id++) {}
 
+void Texture::set_sampler_config(const TextureSamplerConfig& config) {
+    if (_sampler_config == config) {
+        return;
+    }
+    _sampler_config = config;
+    ++_content_version;
+}
+
+void Texture::set_mipmap_level_count(uint32_t count) {
+    if (count == 0 || _tex_contents.empty()) {
+        return;
+    }
+    if (_active_idx >= _tex_contents.size()) {
+        return;
+    }
+    auto& content = _tex_contents[_active_idx];
+    if (content.mipmap_level_count == count) {
+        return;
+    }
+    content.mipmap_level_count = count;
+    ++_content_version;
+}
+
 Texture::~Texture() {
     for (auto& content : _tex_contents) {
         for (auto& img_data_info : content.img_data_infos) {
