@@ -269,6 +269,10 @@ void main() {
 
     surface.alpha = surface.base_color.a;
     material_surface(material_varying, surface);
+    if (frag_uni_buf.shadow_params.z > 0.5 &&
+        surface.alpha < frag_uni_buf.shadow_params.y) {
+        discard;
+    }
     surface.emissive += texture(emissive_tex_sampler, material_varying.uv).rgb
                       * frag_uni_buf.emissive_color.rgb;
 

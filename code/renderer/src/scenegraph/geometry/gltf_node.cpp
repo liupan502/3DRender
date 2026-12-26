@@ -1001,10 +1001,17 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         sg_material->set_transparent_enabled(true);
         sg_material->set_blend_enabled(true);
     } else if (gltf_material->alpha_mode == cgltf_alpha_mode_mask) {
-        sg_material->set_transparent_enabled(true);
+        // MASK is alpha-tested in the opaque queue: no blending, depth writes on.
+        sg_material->set_transparent_enabled(false);
         sg_material->set_blend_enabled(false);
         sg_material->set_alpha_mask_enabled(true);
         sg_material->set_alpha_cutoff(gltf_material->alpha_cutoff);
+        sg_material->set_depth_write_enabled(true);
+    } else {
+        // OPAQUE stays in the opaque queue with blending disabled.
+        sg_material->set_transparent_enabled(false);
+        sg_material->set_blend_enabled(false);
+        sg_material->set_depth_write_enabled(true);
     }
     sg_material->set_cull_mode(gltf_material->double_sided ? 0 : 2);
 
