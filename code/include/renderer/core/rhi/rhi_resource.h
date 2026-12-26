@@ -227,6 +227,7 @@ namespace rhi {
         Joint8 = 7,
         Joint16 = 8,
         Weight = 9,
+        UV2 = 10,
     };
 
     ColorFormat get_vertex_attribute_format(VertexAttribute attribute);

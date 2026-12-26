@@ -67,6 +67,8 @@ namespace zr {
             bool alpha_mask{false};
             float alpha_cutoff{0.5f};
             TextureSnapshot diffuse_texture;
+            TextureSnapshot emissive_texture;
+            TextureSnapshot occlusion_texture;
             std::vector<MaterialTextureSnapshot> custom_textures;
         };
 

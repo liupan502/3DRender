@@ -35,6 +35,8 @@ std::vector<PipelineVertexAttribute> quad_vertex_attributes();
 
 /// Well-known reflected binding names used by pass renderers.
 inline constexpr const char* kQuadTexture = "tex_sampler";
+inline constexpr const char* kEmissiveTexture = "emissive_tex_sampler";
+inline constexpr const char* kOcclusionTexture = "occlusion_tex_sampler";
 inline constexpr const char* kBloomSourceTexture = "source_sampler";
 inline constexpr const char* kColorGradingColor = "color";
 inline constexpr const char* kColorGradingBloom = "bloom";

@@ -533,11 +533,15 @@ def build_source(template: str, user_source: str) -> str:
     return template.replace(MARKER, user_source)
 
 
-def variant_key(lit: bool, skin: bool, env: bool, vertex_color: bool) -> str:
-    return (
+def variant_key(lit: bool, skin: bool, env: bool, vertex_color: bool,
+                uv1: bool = False) -> str:
+    key = (
         f"lit{int(lit)}_sk{int(skin)}_env{int(env)}"
         f"_vc{int(vertex_color)}"
     )
+    if uv1:
+        key += "_uv1"
+    return key
 
 
 def sanitize_identifier(text: str) -> str:
@@ -677,53 +681,56 @@ def compile_variants(group, glslc, include_dirs, tmp_path):
     lit = group["lit"]
     variants = []
     ok = True
-    for skin in (False, True):
-        for vertex_color in (False, True):
-            env_values = (False, True) if lit else (False,)
-            for env in env_values:
-                key = variant_key(lit, skin, env, vertex_color)
-                defines = []
-                if lit:
-                    defines.extend([
-                        "-DLIGHTING",
-                        "-DDIRECTIONAL_LIGHT_COUNT=5",
-                        "-DPOINT_LIGHT_COUNT=3",
-                        "-DSPOT_LIGHT_COUNT=3",
-                    ])
-                if env:
-                    defines.append("-DENVIRONMENT_LIGHT")
-                if skin:
-                    defines.append("-DSKINNING")
-                if vertex_color:
-                    defines.append("-DVERTEX_COLOR")
+    for uv1 in (False, True):
+        for skin in (False, True):
+            for vertex_color in (False, True):
+                env_values = (False, True) if lit else (False,)
+                for env in env_values:
+                    key = variant_key(lit, skin, env, vertex_color, uv1)
+                    defines = []
+                    if lit:
+                        defines.extend([
+                            "-DLIGHTING",
+                            "-DDIRECTIONAL_LIGHT_COUNT=5",
+                            "-DPOINT_LIGHT_COUNT=3",
+                            "-DSPOT_LIGHT_COUNT=3",
+                        ])
+                    if env:
+                        defines.append("-DENVIRONMENT_LIGHT")
+                    if skin:
+                        defines.append("-DSKINNING")
+                    if vertex_color:
+                        defines.append("-DVERTEX_COLOR")
+                    if uv1:
+                        defines.append("-DMATERIAL_UV1")
 
-                metadata = collect_binding_metadata(
-                    group, defines, include_dirs)
+                    metadata = collect_binding_metadata(
+                        group, defines, include_dirs)
 
-                vert_output = tmp_path / f"{key}.vert.spv"
-                frag_output = tmp_path / f"{key}.frag.spv"
-                ok = compile_shader(
-                    glslc, "vertex", group["vert_source"], defines,
-                    include_dirs, vert_output
-                ) and ok
-                ok = compile_shader(
-                    glslc, "fragment", group["frag_source"], defines,
-                    include_dirs, frag_output
-                ) and ok
+                    vert_output = tmp_path / f"{key}.vert.spv"
+                    frag_output = tmp_path / f"{key}.frag.spv"
+                    ok = compile_shader(
+                        glslc, "vertex", group["vert_source"], defines,
+                        include_dirs, vert_output
+                    ) and ok
+                    ok = compile_shader(
+                        glslc, "fragment", group["frag_source"], defines,
+                        include_dirs, frag_output
+                    ) and ok
+                    if not ok:
+                        continue
+
+                    variants.append({
+                        "key": key,
+                        "vert": vert_output.read_bytes(),
+                        "frag": frag_output.read_bytes(),
+                        "bindings": metadata["bindings"],
+                        "push_constants": metadata["push_constants"],
+                        "vert_entry": metadata["vert_entry"],
+                        "frag_entry": metadata["frag_entry"],
+                    })
                 if not ok:
-                    continue
-
-                variants.append({
-                    "key": key,
-                    "vert": vert_output.read_bytes(),
-                    "frag": frag_output.read_bytes(),
-                    "bindings": metadata["bindings"],
-                    "push_constants": metadata["push_constants"],
-                    "vert_entry": metadata["vert_entry"],
-                    "frag_entry": metadata["frag_entry"],
-                })
-            if not ok:
-                return None
+                    return None
     return variants
 
 

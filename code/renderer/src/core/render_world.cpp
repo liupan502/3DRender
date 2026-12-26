@@ -309,6 +309,10 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
                     const TextureSnapshot tex_snapshot = add_texture_snapshot(pair.second);
                     if (pair.first == sg::TEXTURE_TYPE_DIFFUSE) {
                         snapshot.diffuse_texture = tex_snapshot;
+                    } else if (pair.first == sg::TEXTURE_TYPE_EMISSIVE) {
+                        snapshot.emissive_texture = tex_snapshot;
+                    } else if (pair.first == sg::TEXTURE_TYPE_OCCLUSION) {
+                        snapshot.occlusion_texture = tex_snapshot;
                     }
                 }
                 for (const auto& slot : material_const.get_custom_textures()) {

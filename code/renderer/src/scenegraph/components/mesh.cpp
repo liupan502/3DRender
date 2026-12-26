@@ -70,6 +70,9 @@ VertexAttribute::VertexAttribute(uint32_t stride, uint32_t offset, rhi::VertexAt
         case rhi::VertexAttribute::Color:
             this->location = 5;
             break;
+        case rhi::VertexAttribute::UV2:
+            this->location = 6;
+            break;
         default:
             this->location = 0;
     }

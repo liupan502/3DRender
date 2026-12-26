@@ -350,7 +350,7 @@ std::shared_ptr<Pipeline> PipelineCache::get_or_create_material_pipeline(
     key.line_width = 1.0f;
     key.sample_count = feature.get_sample_count();
     key.depth_test_enable = ability.enable_depth;
-    key.depth_write_enable = true;
+    key.depth_write_enable = ability.enable_depth_write;
     key.depth_compare_op = rhi::CompareOp::CO_LESS;
 
     const bool blend_enable =

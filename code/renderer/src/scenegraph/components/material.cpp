@@ -357,12 +357,14 @@ Material::Material(Node *node) : Component(node)
     _ability.enable_light = 1;
     _ability.enable_blend = 1;
     _ability.enable_depth = 1;
+    _ability.enable_depth_write = 1;
     _pbr_params = PbrParams();
 
     memset(&_frag_uniform_buf_obj, 0, sizeof(_frag_uniform_buf_obj));
     _frag_uniform_buf_obj.jitter_info.x = 1.0f;
     _frag_uniform_buf_obj.base_color_factor = glm::vec4(1.0f);
     _frag_uniform_buf_obj.shadow_params = glm::vec4(1.0f, 0.5f, 0.0f, 1.0f);
+    _frag_uniform_buf_obj.texture_params = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
 
     // Every material is a custom material. When the user does not provide a
     // shader, the engine's built-in default shader is used.
@@ -478,6 +480,63 @@ bool Material::get_depth_enabled() const
 void Material::set_depth_enabled(bool enabled)
 {
     _ability.enable_depth = enabled ? 1 : 0;
+    bump_version();
+}
+
+bool Material::get_depth_write_enabled() const
+{
+    return _ability.enable_depth_write ? true : false;
+}
+
+void Material::set_depth_write_enabled(bool enabled)
+{
+    _ability.enable_depth_write = enabled ? 1 : 0;
+    bump_version();
+}
+
+bool Material::get_uv1_enabled() const
+{
+    return _ability.enable_uv1 ? true : false;
+}
+
+void Material::set_uv1_enabled(bool enabled)
+{
+    _ability.enable_uv1 = enabled ? 1 : 0;
+    bump_version();
+}
+
+bool Material::get_two_sided_enabled() const
+{
+    return _ability.enable_two_sided ? true : false;
+}
+
+void Material::set_two_sided_enabled(bool enabled)
+{
+    _ability.enable_two_sided = enabled ? 1 : 0;
+    _frag_uniform_buf_obj.texture_params.w = enabled ? 1.0f : 0.0f;
+    bump_version();
+}
+
+float Material::get_occlusion_strength() const
+{
+    return _frag_uniform_buf_obj.texture_params.x;
+}
+
+void Material::set_occlusion_strength(float strength)
+{
+    _frag_uniform_buf_obj.texture_params.x = strength;
+    bump_version();
+}
+
+void Material::set_occlusion_uv1(bool enabled)
+{
+    _frag_uniform_buf_obj.texture_params.y = enabled ? 1.0f : 0.0f;
+    bump_version();
+}
+
+void Material::set_emissive_uv1(bool enabled)
+{
+    _frag_uniform_buf_obj.texture_params.z = enabled ? 1.0f : 0.0f;
     bump_version();
 }
 

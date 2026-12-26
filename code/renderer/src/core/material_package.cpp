@@ -153,6 +153,10 @@ bool is_engine_reserved_material_binding(uint32_t binding) {
         binding <= kShadowMaterialBindingReservedMax) {
         return true;
     }
+    if (binding >= kEngineMaterialReservedMin &&
+        binding <= kEngineMaterialReservedMax) {
+        return true;
+    }
     switch (binding) {
         case 0:
         case 2:

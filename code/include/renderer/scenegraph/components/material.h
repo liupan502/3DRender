@@ -120,6 +120,7 @@ namespace zr
                 glm::vec4 base_color_factor;
                 // x = receive shadow, y = alpha cutoff, z = alpha mask, w = cast shadow.
                 glm::vec4 shadow_params;
+                glm::vec4 texture_params;
             };
 
             struct MaterialAbility
@@ -137,6 +138,9 @@ namespace zr
                 uint32_t enable_transparent : 1;
                 uint32_t cull_mode : 2;
                 uint32_t enable_depth : 1;
+                uint32_t enable_depth_write : 1;
+                uint32_t enable_uv1 : 1;
+                uint32_t enable_two_sided : 1;
 
                 uint32_t get_val() const
                 {
@@ -155,6 +159,9 @@ namespace zr
                     val = (val << 1) | (enable_transparent); // 11
                     val = (val << 2) | (cull_mode);          // 13
                     val = (val << 1) | (enable_depth);       // 14
+                    val = (val << 1) | (enable_depth_write); // 15
+                    val = (val << 1) | (enable_uv1);         // 16
+                    val = (val << 1) | (enable_two_sided);   // 17
                     return val;
                 }
 
@@ -189,6 +196,20 @@ namespace zr
 
             bool get_depth_enabled() const;
             void set_depth_enabled(bool enabled);
+
+            bool get_depth_write_enabled() const;
+            void set_depth_write_enabled(bool enabled);
+
+            bool get_uv1_enabled() const;
+            void set_uv1_enabled(bool enabled);
+
+            bool get_two_sided_enabled() const;
+            void set_two_sided_enabled(bool enabled);
+
+            float get_occlusion_strength() const;
+            void set_occlusion_strength(float strength);
+            void set_occlusion_uv1(bool enabled);
+            void set_emissive_uv1(bool enabled);
 
             bool get_cast_shadow_enabled() const;
             void set_cast_shadow_enabled(bool enabled);

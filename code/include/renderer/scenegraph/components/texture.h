@@ -20,6 +20,8 @@ namespace zr{
             TEXTURE_TYPE_NONE = 0,
             TEXTURE_TYPE_DIFFUSE = 1,
             TEXTURE_TYPE_NORMAL = 2,
+            TEXTURE_TYPE_EMISSIVE = 3,
+            TEXTURE_TYPE_OCCLUSION = 4,
             TEXTURE_TYPE_MAX
         };
 

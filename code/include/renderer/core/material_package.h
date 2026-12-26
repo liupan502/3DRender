@@ -32,6 +32,10 @@ inline constexpr const char* kDefaultMaterialPackage =
 inline constexpr uint32_t kCustomMaterialTextureBindingMin = 21;
 inline constexpr uint32_t kCustomMaterialTextureBindingMax = 31;
 inline constexpr uint32_t kDefaultCustomMaterialTextureBinding = 21;
+inline constexpr uint32_t kEngineMaterialEmissiveTextureBinding = 39;
+inline constexpr uint32_t kEngineMaterialOcclusionTextureBinding = 40;
+inline constexpr uint32_t kEngineMaterialReservedMin = 39;
+inline constexpr uint32_t kEngineMaterialReservedMax = 40;
 
 /// std140 parameter metadata stored in the package parameter table.
 struct ShaderParamInfo {

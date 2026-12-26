@@ -43,6 +43,7 @@ layout(binding = 18) uniform FragmentUniformBuffer {
     vec4 jitter_info;
     vec4 base_color_factor;
     vec4 shadow_params;
+    vec4 texture_params;
 } frag_uni_buf;
 
 struct MaterialSurface {

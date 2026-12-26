@@ -16,10 +16,14 @@ std::string ShaderGenerator::compute_variant_key(const core::PipelineFeature& fe
     uint32_t env =
         (lit && ability.enable_environment && light_info.environment_light_count > 0) ? 1 : 0;
     uint32_t vc = ability.enable_color ? 1 : 0;
+    uint32_t uv1 = ability.enable_uv1 ? 1 : 0;
 
     std::stringstream ss;
     ss << "lit" << (lit ? 1 : 0)
        << "_sk" << sk << "_env" << env << "_vc" << vc;
+    if (uv1) {
+        ss << "_uv1";
+    }
     return ss.str();
 }
 

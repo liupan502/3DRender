@@ -957,6 +957,8 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         auto sg_material = sg_node->add_component<Material>();
         sg_material->set_light_enabled(true);
         sg_material->set_environment_enabled(false);
+        // glTF materials default to single-sided (doubleSided = false).
+        sg_material->set_cull_mode(2);
         sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, get_fallback_texture());
         return true;
     }
@@ -978,9 +980,7 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         sg_material->set_alpha_mask_enabled(true);
         sg_material->set_alpha_cutoff(gltf_material->alpha_cutoff);
     }
-    if (gltf_material->double_sided) {
-        sg_material->set_cull_mode(0);
-    }
+    sg_material->set_cull_mode(gltf_material->double_sided ? 0 : 2);
 
     cgltf_texture* gltf_tex = gltf_material->pbr_metallic_roughness.base_color_texture.texture;
     if (gltf_tex) {
