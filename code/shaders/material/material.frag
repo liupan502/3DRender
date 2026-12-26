@@ -170,7 +170,9 @@ vec3 evaluate_custom_lighting(const MaterialVarying v, const MaterialSurface sur
 
 #ifdef ENVIRONMENT_LIGHT
     base_color = surface.base_color;
-    evaluate_ibl(normal_vec, view_dir, f0, NoV, surface.roughness, combined_color);
+    vec3 indirect_color = vec3(0.0);
+    evaluate_ibl(normal_vec, view_dir, f0, NoV, surface.roughness, indirect_color);
+    combined_color += indirect_color * surface.occlusion;
 #endif
 
     for (int i = 0; i < light_globals.counts.x; ++i) {
@@ -220,7 +222,7 @@ vec3 evaluate_custom_lighting(const MaterialVarying v, const MaterialSurface sur
         combined_color += spot_color;
     }
 
-    vec3 lit_color = combined_color * surface.occlusion;
+    vec3 lit_color = combined_color;
     vec3 debug_tint = shadow_debug_tint(v.world_position);
     if (debug_tint.r >= 0.0) {
         float luma = max(max(lit_color.r, lit_color.g), lit_color.b);
