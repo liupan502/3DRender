@@ -971,6 +971,12 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
     sg_material->set_base_color_factor(glm::vec4(base_color_factor[0], base_color_factor[1],
                                                  base_color_factor[2], base_color_factor[3]));
 
+    // cgltf initializes omitted metallic/roughness factors to the glTF default 1.0.
+    Material::PbrParams pbr_params;
+    pbr_params.metallic = gltf_material->pbr_metallic_roughness.metallic_factor;
+    pbr_params.roughness = gltf_material->pbr_metallic_roughness.roughness_factor;
+    sg_material->set_pbr_params(pbr_params);
+
     if (gltf_material->alpha_mode == cgltf_alpha_mode_blend) {
         sg_material->set_transparent_enabled(true);
         sg_material->set_blend_enabled(true);
