@@ -514,7 +514,20 @@ struct RenderResourceRegistry::Impl {
                 if (size == 0 || image.width / 4 != image.height / 3) {
                     continue;
                 }
-                const uint32_t face_size = static_cast<uint32_t>(size) * size * image.com;
+                // Multi-image cube content (e.g. SingleLayerTexture with a
+                // vector of 4x3 cross images) stores one explicit mip per
+                // image. A single cross image either has one mip or asks the
+                // backend to generate the full chain per face.
+                const bool explicit_mip =
+                    content.img_data_infos.size() > 1 || image.mipmap_level > 0;
+                const uint32_t mip_level = explicit_mip
+                    ? (content.img_data_infos.size() > 1
+                           ? i : image.mipmap_level)
+                    : 0;
+                const bool generate_mipmap = !explicit_mip &&
+                    content.mipmap_level_count > 1;
+                const uint32_t face_size =
+                    static_cast<uint32_t>(size) * size * image.com;
                 std::vector<unsigned char> face_buffer(face_size);
                 for (uint8_t face = 0; face < 6; face++) {
                     uint16_t row = 0;
@@ -528,13 +541,10 @@ struct RenderResourceRegistry::Impl {
                             image.ptr + src_offset, size * image.com);
                         dst_offset += size * image.com;
                     }
-                    if (auto_blit && i == 0) {
-                        rhi.queue_update_texture(state.texture, face_buffer.data(), face_size,
-                            face, 0, true);
-                    } else {
-                        rhi.queue_update_texture(state.texture, face_buffer.data(), face_size,
-                            static_cast<uint32_t>(i), face, false);
-                    }
+                    // Cube faces are array layers; the mip level is a
+                    // separate dimension of the upload record.
+                    rhi.queue_update_texture(state.texture, face_buffer.data(),
+                        face_size, face, mip_level, generate_mipmap);
                 }
             } else if (auto_blit && i == 0) {
                 rhi.queue_update_texture(state.texture, image.ptr, image.data_len,

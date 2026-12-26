@@ -132,17 +132,27 @@ namespace zr {
         class EnvironmentLight : public Light {
         public:
             EnvironmentLight(Node* node,LightType type = LIGHT_TYPE_ENVIRONMENT) : Light(node, type) {};
+            /// Rebuilds SH coefficients and environment textures from the
+            /// supplied data. Invalid SH data or unreadable textures leave the
+            /// light invalid instead of asserting; callers can check is_valid()
+            /// before enabling environment lighting.
             void set_params(const std::vector<float>& sh_params,
                             const std::vector<std::string>& pre_filtered_img_paths,
                             const std::string& dfg_img_path);
-            inline std::shared_ptr<sg::Texture> get_dfg_tex() const { return _dfg_tex; };
-            inline std::shared_ptr<sg::Texture> get_prefiltered_tex() const { return _prefiltered_tex; };
+            inline bool is_valid() const { return _valid; }
+            inline std::shared_ptr<sg::Texture> get_dfg_tex() const {
+                return _valid ? _dfg_tex : nullptr;
+            };
+            inline std::shared_ptr<sg::Texture> get_prefiltered_tex() const {
+                return _valid ? _prefiltered_tex : nullptr;
+            };
             inline const std::vector<glm::vec4>& get_sh_params() const { return _sh_params; };
 
         protected:
             std::shared_ptr<sg::Texture> _dfg_tex;
             std::shared_ptr<sg::Texture> _prefiltered_tex;
             std::vector<glm::vec4> _sh_params;
+            bool _valid{false};
 
         };
 

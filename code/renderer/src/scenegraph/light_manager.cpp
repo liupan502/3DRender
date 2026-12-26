@@ -37,15 +37,17 @@ void LightManager::set_light_nodes(LightType light_type,
 }
 
 std::shared_ptr<Texture> LightManager::get_dfg_tex() const {
-    if (_environment_light_nodes.size() == 0) {
+    if (_environment_light_nodes.size() == 0 || !_environment_light_nodes[0]) {
         return nullptr;
     }
-    return _environment_light_nodes[0]->get_component<EnvironmentLight>()->get_dfg_tex();
+    auto env = _environment_light_nodes[0]->get_component<EnvironmentLight>();
+    return env ? env->get_dfg_tex() : nullptr;
 }
 
 std::shared_ptr<Texture> LightManager::get_prefiltered_tex() const {
-    if (_environment_light_nodes.size() == 0) {
+    if (_environment_light_nodes.size() == 0 || !_environment_light_nodes[0]) {
         return nullptr;
     }
-    return _environment_light_nodes[0]->get_component<EnvironmentLight>()->get_prefiltered_tex();
+    auto env = _environment_light_nodes[0]->get_component<EnvironmentLight>();
+    return env ? env->get_prefiltered_tex() : nullptr;
 }

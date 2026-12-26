@@ -247,7 +247,7 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
         const auto& env_nodes = light_manager->get_environment_light_nodes();
         if (!env_nodes.empty() && env_nodes[0]) {
             auto env = env_nodes[0]->get_component<sg::EnvironmentLight>();
-            if (env) {
+            if (env && env->is_valid()) {
                 out.lights.environment.valid = true;
                 out.lights.environment.dfg_texture = env->get_dfg_tex();
                 out.lights.environment.prefiltered_texture = env->get_prefiltered_tex();
