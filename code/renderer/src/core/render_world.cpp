@@ -41,6 +41,7 @@ uint64_t compute_item_version(const DrawItem& item) {
     hash = mix_hash(hash, item.diffuse_texture_version);
     hash = mix_hash(hash, item.visible ? 1u : 0u);
     hash = mix_hash(hash, item.transparent ? 1u : 0u);
+    hash = mix_hash(hash, item.winding_flipped ? 1u : 0u);
     hash = mix_hash(hash, static_cast<uint64_t>(item.rendering_side));
     return hash;
 }
@@ -400,6 +401,8 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
         item.skin_version = skin_version;
         item.transform_version = transform ? transform->content_version() : 0;
         item.world_mat = transform ? transform->get_world_matrix() : glm::mat4(1.0f);
+        item.winding_flipped =
+            glm::determinant(glm::mat3(item.world_mat)) < 0.0f;
         item.pre_world_mat = node->get_pre_world_mat();
         item.visibility = node->get_visibility();
         item.rendering_side = node->get_rendering_side();

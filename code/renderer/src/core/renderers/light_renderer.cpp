@@ -460,8 +460,25 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
     auto render_nodes = [&, this](const std::vector<const DrawItem*>& input_items,
                                   int cull_mode_override = -1) {
 
+        // Resolve the pipeline cull mode for an item: command override wins
+        // over the material cull mode, then negative-determinant winding flip
+        // is applied.
+        auto resolve_cull_mode = [&](const DrawItem& item) -> int {
+            const MaterialSnapshot* material_snapshot =
+                world.find_material(item.material_id);
+            const uint32_t base_cull_mode = cull_mode_override >= 0
+                ? (static_cast<uint32_t>(cull_mode_override) & 0x3u)
+                : (material_snapshot ? material_snapshot->ability.cull_mode
+                                     : 0u);
+            return static_cast<int>(
+                effective_cull_mode(base_cull_mode, item.winding_flipped));
+        };
+
         std::vector<std::vector<const DrawItem*>> node_arrs;
-        std::unordered_map<uint64_t, std::unordered_map<uint64_t, uint16_t>> nodes_map;
+        // Key opaque instancing groups by (material_id, winding_flipped) so
+        // mirrored instances never share a pipeline with non-mirrored ones.
+        using OpaqueGroupKey = std::pair<uint64_t, bool>;
+        std::unordered_map<uint64_t, std::map<OpaqueGroupKey, uint16_t>> nodes_map;
         std::vector<std::vector<const DrawItem*>> buf_nodes_arr;
         for (uint32_t i = 0; i < input_items.size(); i++) {
             const DrawItem* item = input_items[i];
@@ -473,13 +490,15 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                 node_arrs.emplace_back(std::vector<const DrawItem*>({item}));
                 continue;
             }
+            const OpaqueGroupKey group_key{item->material_id,
+                                           item->winding_flipped};
             auto& mesh_map = nodes_map[item->mesh_id];
-            auto it = mesh_map.find(item->material_id);
+            auto it = mesh_map.find(group_key);
             if (it == mesh_map.end()) {
                 const uint16_t idx = static_cast<uint16_t>(buf_nodes_arr.size());
-                mesh_map.insert({item->material_id, idx});
+                mesh_map.insert({group_key, idx});
                 buf_nodes_arr.emplace_back(std::vector<const DrawItem*>());
-                it = mesh_map.find(item->material_id);
+                it = mesh_map.find(group_key);
             }
             buf_nodes_arr[it->second].emplace_back(item);
         }
@@ -517,7 +536,8 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                 continue;
             }
             auto pipeline = get_pipeline(ctx, *first_item, light_info, sample_count,
-                                         color_attachment_count, cull_mode_override,
+                                         color_attachment_count,
+                                         resolve_cull_mode(*first_item),
                                          render_target_info);
             if (!pipeline) {
                 continue;
@@ -655,7 +675,8 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
 
             const DrawItem* first_item = node_arrs[i][0];
             auto pipeline = get_pipeline(ctx, *first_item, light_info, sample_count,
-                                         color_attachment_count, cull_mode_override,
+                                         color_attachment_count,
+                                         resolve_cull_mode(*first_item),
                                          render_target_info);
             if (!pipeline) {
                 continue;

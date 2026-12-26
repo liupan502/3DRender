@@ -162,6 +162,18 @@ namespace zr {
             EnvironmentLightSnapshot environment;
         };
 
+        /// Resolve the cull mode for a draw after accounting for a negative
+        /// determinant world transform. Cull mode bits: 1 = front, 2 = back.
+        /// Winding flip swaps front and back while leaving none/front+back alone.
+        inline uint32_t effective_cull_mode(uint32_t material_cull_mode,
+                                            bool winding_flipped) {
+            const uint32_t cull_mode = material_cull_mode & 0x3u;
+            if (!winding_flipped) {
+                return cull_mode;
+            }
+            return ((cull_mode & 0x1u) << 1) | ((cull_mode & 0x2u) >> 1);
+        }
+
         /// Read-only per-view draw item. Resources are referenced by stable ids
         /// instead of raw scene pointers.
         struct DrawItem {
@@ -187,6 +199,9 @@ namespace zr {
             bool visible{true};
             bool transparent{false};
             bool jitter{false};
+            /// True when world_mat has a negative determinant (mirrored/node
+            /// negative scale), which reverses triangle winding.
+            bool winding_flipped{false};
         };
 
         /// Per-frame/per-view scene snapshot consumed by render passes.

@@ -8,6 +8,7 @@
 #include <core/render_cache.h>
 #include <core/shader_layouts.h>
 #include <core/shadow_data.h>
+#include <core/render_world.h>
 #include <scenegraph/components/material.h>
 #include <scenegraph/components/mesh.h>
 
@@ -163,7 +164,8 @@ std::shared_ptr<Pipeline> ShadowRenderer::get_pipeline(
     desc.depth_test_enable = true;
     desc.depth_write_enable = true;
     desc.depth_compare_op = rhi::CompareOp::CO_LESS;
-    desc.cull_mode = to_rhi_cull_mode(material.ability.cull_mode);
+    desc.cull_mode = to_rhi_cull_mode(effective_cull_mode(
+        material.ability.cull_mode, item.winding_flipped));
     // Cube faces intentionally skip the camera y-flip so their orientation
     // matches samplerCubeArrayShadow; flip the front-face winding to preserve
     // the same effective culling as directional/spot passes.
