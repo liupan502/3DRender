@@ -971,6 +971,11 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
     sg_material->set_base_color_factor(glm::vec4(base_color_factor[0], base_color_factor[1],
                                                  base_color_factor[2], base_color_factor[3]));
 
+    // cgltf zero-initializes omitted emissiveFactor to the glTF default [0,0,0].
+    const cgltf_float* emissive_factor = gltf_material->emissive_factor;
+    sg_material->set_emissive_color(glm::vec4(emissive_factor[0], emissive_factor[1],
+                                              emissive_factor[2], 1.0f));
+
     // cgltf initializes omitted metallic/roughness factors to the glTF default 1.0.
     Material::PbrParams pbr_params;
     pbr_params.metallic = gltf_material->pbr_metallic_roughness.metallic_factor;
@@ -1000,6 +1005,20 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, sg_diff_tex);
     } else {
         sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, get_fallback_texture());
+    }
+
+    // LittlestTokyo's emissiveTexture uses TEXCOORD_0, matching the engine's
+    // current UV0-only material pipeline.
+    cgltf_texture* gltf_emissive_tex = gltf_material->emissive_texture.texture;
+    if (gltf_emissive_tex) {
+        auto sg_emissive_tex = get_texture(gltf_emissive_tex);
+        if (!sg_emissive_tex) {
+            if (_error.empty()) {
+                _error = "failed to load emissive texture";
+            }
+            return false;
+        }
+        sg_material->update_texture(TEXTURE_TYPE_EMISSIVE, sg_emissive_tex);
     }
 
     return true;

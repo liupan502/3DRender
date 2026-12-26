@@ -38,6 +38,7 @@ layout(location = 0) out vec4 uFragColor;
 layout(location = 1) out vec4 velocity_color;
 
 layout(binding = 10) uniform sampler2D tex_sampler;
+layout(binding = 39) uniform sampler2D emissive_tex_sampler;
 layout(binding = 18) uniform FragmentUniformBuffer {
     vec4 emissive_color;
     vec4 jitter_info;
@@ -258,6 +259,8 @@ void main() {
 
     surface.alpha = surface.base_color.a;
     material_surface(material_varying, surface);
+    surface.emissive += texture(emissive_tex_sampler, material_varying.uv).rgb
+                      * frag_uni_buf.emissive_color.rgb;
 
     vec4 color = surface.base_color;
     color.a = surface.alpha;

@@ -249,6 +249,35 @@ void LightRenderer::prepare(const RenderFrameContext& ctx, FgRenderPass& renderp
             raw_ci.scf = rhi::SamplerCompareFunction::SCF_NEVER;
             _shadow_raw_sampler = ctx.rhi->create_sample_state(raw_ci);
         }
+        if (!_emissive_fallback_texture) {
+            // White 1x1 fallback so the material shader can always sample
+            // emissive_tex_sampler; multiplies to zero when emissive_color is
+            // black and yields emissiveFactor alone when no texture exists.
+            rhi::TextureCreateInfo ci{};
+            ci.width = 1;
+            ci.height = 1;
+            ci.depth = 1;
+            ci.mip_num = 1;
+            ci.layer_num = 1;
+            ci.type = rhi::TextureType::Texture2D;
+            ci.format = rhi::ColorFormat::R8G8B8A8_UNORM;
+            ci.flags = rhi::TextureCreateFlagBit::ShaderResource |
+                       rhi::TextureCreateFlagBit::CPUWritable;
+            _emissive_fallback_texture = ctx.rhi->create_texture(ci);
+            const uint8_t white[4] = {255, 255, 255, 255};
+            ctx.rhi->queue_update_texture(
+                _emissive_fallback_texture, white, 4, 0, 0, false);
+        }
+        if (!_emissive_fallback_sampler) {
+            rhi::SampleStateCreateInfo sampler_ci{};
+            sampler_ci.min_filter_type = rhi::SamplerFilterType::SF_NEAREST;
+            sampler_ci.mag_filter_type = rhi::SamplerFilterType::SF_NEAREST;
+            sampler_ci.address_u = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            sampler_ci.address_v = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            sampler_ci.address_w = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            _emissive_fallback_sampler =
+                ctx.rhi->create_sample_state(sampler_ci);
+        }
     }
 }
 
@@ -475,6 +504,26 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                 if (texture.valid()) {
                     desc_set->update_desc_set_texture_named(
                         "tex_sampler", texture.sampler, texture.texture);
+                }
+            }
+            // Every compiled material variant now declares the emissive
+            // sampler at binding 39, so always bind it for lit and unlit
+            // materials alike.
+            {
+                rhi::TextureRef emissive_texture = _emissive_fallback_texture;
+                rhi::SampleStateRef emissive_sampler = _emissive_fallback_sampler;
+                if (material_snapshot->emissive_texture.id) {
+                    auto texture = registry.get_texture(
+                        material_snapshot->emissive_texture.id);
+                    if (texture.valid()) {
+                        emissive_texture = texture.texture;
+                        emissive_sampler = texture.sampler;
+                    }
+                }
+                if (emissive_texture) {
+                    desc_set->update_desc_set_texture_named(
+                        shader_layouts::kEmissiveTexture, emissive_sampler,
+                        emissive_texture);
                 }
             }
             if (_shadow_sampler && shadow_texture) {
