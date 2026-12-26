@@ -677,8 +677,16 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
     };
 
     render_nodes(to_ptr_list(world.opaque_items));
-    render_nodes(to_ptr_list(world.transparent_items), 2);
-    render_nodes(to_ptr_list(world.double_sided_transparent_items), 1);
+    // Single-sided transparent items already carry their authored cull mode;
+    // they are pre-sorted back-to-front by RenderWorldExtractor.
+    render_nodes(to_ptr_list(world.transparent_items));
+    // Double-sided transparent items are drawn in two passes so each side is
+    // blended in back-to-front order: back faces (cull front) then front faces
+    // (cull back).
+    const auto double_sided_transparent =
+        to_ptr_list(world.double_sided_transparent_items);
+    render_nodes(double_sided_transparent, 1);
+    render_nodes(double_sided_transparent, 2);
 
     _pre_proj_mat = world.camera.proj_mat;
     _pre_view_mat = world.camera.view_mat;

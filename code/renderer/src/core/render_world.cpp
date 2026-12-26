@@ -410,9 +410,10 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
 
         out.draw_items.push_back(item);
         if (item.transparent) {
-            out.transparent_items.push_back(item);
             if (item.rendering_side == sg::RENDERING_DOUBLE_SIDE) {
                 out.double_sided_transparent_items.push_back(item);
+            } else {
+                out.transparent_items.push_back(item);
             }
         } else {
             out.opaque_items.push_back(item);
@@ -420,6 +421,34 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
     }
 
     out.rebuild_lookup();
+
+    // Sort transparent queues back-to-front by camera distance. Use the mesh
+    // local bounds center transformed to world space, falling back to the
+    // node world origin when bounds are unavailable.
+    auto sort_back_to_front = [&](std::vector<DrawItem>& items) {
+        const glm::vec3 camera_position = out.camera.position;
+        auto distance_sq = [&](const DrawItem& item) {
+            const MeshSnapshot* mesh_snapshot = out.find_mesh(item.mesh_id);
+            glm::vec3 world_center;
+            if (mesh_snapshot && mesh_snapshot->local_bounds.valid) {
+                const glm::vec4 transformed = item.world_mat *
+                    glm::vec4(mesh_snapshot->local_bounds.center(), 1.0f);
+                world_center = transformed.w != 0.0f && transformed.w != 1.0f
+                    ? glm::vec3(transformed / transformed.w)
+                    : glm::vec3(transformed);
+            } else {
+                world_center = glm::vec3(item.world_mat[3]);
+            }
+            const glm::vec3 offset = world_center - camera_position;
+            return glm::dot(offset, offset);
+        };
+        std::stable_sort(items.begin(), items.end(),
+            [&](const DrawItem& lhs, const DrawItem& rhs) {
+                return distance_sq(lhs) > distance_sq(rhs);
+            });
+    };
+    sort_back_to_front(out.transparent_items);
+    sort_back_to_front(out.double_sided_transparent_items);
 
     // Directional shadow snapshot: fit an ortho light frustum (one per cascade)
     // to the world bounds / camera frustum slices of all visible renderable

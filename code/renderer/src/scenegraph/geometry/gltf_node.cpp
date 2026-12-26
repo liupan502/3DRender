@@ -974,6 +974,7 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         sg_material->set_environment_enabled(false);
         // glTF materials default to single-sided (doubleSided = false).
         sg_material->set_cull_mode(2);
+        sg_node->set_rendering_side(RENDERING_FRONT_SIDE);
         sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, get_fallback_texture());
         return true;
     }
@@ -998,8 +999,11 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
     sg_material->set_pbr_params(pbr_params);
 
     if (gltf_material->alpha_mode == cgltf_alpha_mode_blend) {
+        // BLEND goes through the sorted transparent pass without depth writes
+        // so overlapping transparent surfaces composite correctly.
         sg_material->set_transparent_enabled(true);
         sg_material->set_blend_enabled(true);
+        sg_material->set_depth_write_enabled(false);
     } else if (gltf_material->alpha_mode == cgltf_alpha_mode_mask) {
         // MASK is alpha-tested in the opaque queue: no blending, depth writes on.
         sg_material->set_transparent_enabled(false);
@@ -1014,6 +1018,11 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         sg_material->set_depth_write_enabled(true);
     }
     sg_material->set_cull_mode(gltf_material->double_sided ? 0 : 2);
+    // Track glTF doubleSided on the renderable node so the transparent
+    // categorization can route it to the two-pass double-sided transparent
+    // queue. Two-sided normal flipping (shader flag) is handled separately.
+    sg_node->set_rendering_side(gltf_material->double_sided
+        ? RENDERING_DOUBLE_SIDE : RENDERING_FRONT_SIDE);
 
     cgltf_texture* gltf_tex = gltf_material->pbr_metallic_roughness.base_color_texture.texture;
     if (gltf_tex) {
