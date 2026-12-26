@@ -253,15 +253,17 @@ EnvironmentProfile builtin_environment_profile(const std::string& category_in) {
         profile.shadow.light_size_factor = 0.05f;
         profile.shadow.max_distance_factor = 2.5f;
         profile.shadow.max_distance_min = 2.0f;
-        // Soft key camera-left/front.
+        // Soft key camera-left/front. Full-scale IBL now contributes
+        // substantial fill, so the direct rig is balanced lower to avoid
+        // pushing skin highlights toward clipping.
         profile.lights.push_back(directional_light(
-            -30.0f, 28.0f, glm::vec4(1.0f, 0.97f, 0.93f, 1.5f), true));
+            -30.0f, 28.0f, glm::vec4(1.0f, 0.97f, 0.93f, 0.72f), true));
         // Low fill camera-right.
         profile.lights.push_back(directional_light(
-            48.0f, 8.0f, glm::vec4(0.74f, 0.82f, 0.95f, 0.55f), false));
+            48.0f, 8.0f, glm::vec4(0.74f, 0.82f, 0.95f, 0.27f), false));
         // Rim/back.
         profile.lights.push_back(directional_light(
-            158.0f, 35.0f, glm::vec4(0.86f, 0.92f, 1.0f, 0.9f), false));
+            158.0f, 35.0f, glm::vec4(0.86f, 0.92f, 1.0f, 0.42f), false));
         return profile;
     }
 
