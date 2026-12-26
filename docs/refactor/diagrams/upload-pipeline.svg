@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" role="img" aria-label="GPU 内存与批量上传管线">
+  <defs>
+    
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b45309"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#dc2626"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="780" fill="#f8fafc"/>
+  <text x="48" y="48" font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif" font-size="25" font-weight="700" fill="#0f172a">GPU 内存与批量上传管线</text>
+  <text x="48" y="76" font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif" font-size="14" fill="#475569">统一 VMA 分配，staging ring 复用，transfer/graphics queue 同步，移除逐次上传等待</text>
+  <g font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif">
+    
+  <g filter="url(#shadow)">
+    <rect x="70" y="110" width="255" height="86" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+    <text x="84" y="137" font-size="15" font-weight="700" fill="#1e3a8a">RenderResourceRegistry</text>
+    <text x="84" y="158" font-size="13" fill="#0f172a">mesh/texture 首次使用或版本变化</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="375" y="110" width="245" height="86" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+    <text x="389" y="137" font-size="15" font-weight="700" fill="#78350f">AssetManager</text>
+    <text x="389" y="158" font-size="13" fill="#0f172a">异步加载结果 → uploader</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="670" y="110" width="290" height="86" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.8"/>
+    <text x="684" y="137" font-size="15" font-weight="700" fill="#1e293b">UniformBuffer / 动态数据</text>
+    <text x="684" y="158" font-size="13" fill="#0f172a">逐帧更新内容</text>
+  </g>
+  <line x1="197" y1="196" x2="420" y2="260" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <text x="308.5" y="221" font-size="12" fill="#2563eb" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">queue_update_buffer / texture</text>
+  <line x1="497" y1="196" x2="575" y2="260" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+    <text x="536" y="221" font-size="12" fill="#b45309" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">queue_update_buffer / texture</text>
+  <line x1="815" y1="196" x2="690" y2="260" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+    <text x="752.5" y="221" font-size="12" fill="#475569" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">queue_update</text>
+
+  <g filter="url(#shadow)">
+    <rect x="300" y="260" width="600" height="74" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.8"/>
+    <text x="314" y="287" font-size="15" font-weight="700" fill="#1e293b">rhi::RHI 上传接口</text>
+    <text x="314" y="308" font-size="13" fill="#0f172a">queue_update_buffer(...)   /   queue_update_texture(...)</text>
+  </g>
+  <line x1="600" y1="334" x2="600" y2="390" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+    
+  <g filter="url(#shadow)">
+    <rect x="220" y="390" width="760" height="142" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.8"/>
+    <text x="234" y="417" font-size="15" font-weight="700" fill="#134e4a">VulkanUploadManager</text>
+    <text x="234" y="438" font-size="13" fill="#0f172a">pending upload 记录（buffer copy / image copy / mip blit / layout barrier）</text><text x="234" y="456" font-size="13" fill="#0f172a">per-frame staging ring；同步路径可复用独立 staging ring</text><text x="234" y="474" font-size="13" fill="#0f172a">flush_uploads(wait)：按帧提交、等待 fence 或 semaphore</text><text x="234" y="492" font-size="13" fill="#0f172a">staging buffer 与旧资源进入 retire queue</text>
+  </g>
+
+  <line x1="420" y1="532" x2="310" y2="605" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow-teal)"/>
+    <text x="365" y="561.5" font-size="12" fill="#0f766e" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">copy-only batch</text>
+  <line x1="780" y1="532" x2="760" y2="605" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+    <text x="770" y="561.5" font-size="12" fill="#b45309" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">blit / 回退 batch</text>
+  <line x1="930" y1="532" x2="1005" y2="605" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="967.5" y="561.5" font-size="12" fill="#7c3aed" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">延迟回收</text>
+
+  <g filter="url(#shadow)">
+    <rect x="120" y="605" width="330" height="93" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.8"/>
+    <text x="134" y="632" font-size="15" font-weight="700" fill="#134e4a">Transfer Queue</text>
+    <text x="134" y="653" font-size="13" fill="#0f172a">仅 copy 的安全批次</text><text x="134" y="671" font-size="13" fill="#0f172a">semaphore 与 graphics 帧同步</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="560" y="605" width="390" height="93" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+    <text x="574" y="632" font-size="15" font-weight="700" fill="#78350f">Graphics Frame Cmd Buffer</text>
+    <text x="574" y="653" font-size="13" fill="#0f172a">包含 blit 或已入队资源的更新</text><text x="574" y="671" font-size="13" fill="#0f172a">合并到当前帧，保证可见性</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="960" y="605" width="230" height="93" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.8"/>
+    <text x="974" y="632" font-size="15" font-weight="700" fill="#4c1d95">Retire Queue</text>
+    <text x="974" y="653" font-size="13" fill="#0f172a">等待在途帧完成</text><text x="974" y="671" font-size="13" fill="#0f172a">释放 staging / 旧资源</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="560" y="725" width="390" height="40" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.8"/>
+    <text x="574" y="752" font-size="15" font-weight="700" fill="#1e293b">GPU Resource (VMA)</text>
+    
+  </g>
+  <line x1="700" y1="698" x2="700" y2="725" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+    
+  <g>
+    <rect x="70" y="705" width="380" height="60" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="82" y="729" font-size="12.5" fill="#7f1d1d">旧路径已移除：每次上传独立分配 staging，再 execute_single_cmd，最后 vkQueueWaitIdle 阻塞设备。</text>
+  </g>
+
+  </g>
+</svg>

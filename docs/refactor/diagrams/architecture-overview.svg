@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" role="img" aria-label="引擎整体架构（重构后）">
+  <defs>
+    
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b45309"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#dc2626"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="780" fill="#f8fafc"/>
+  <text x="48" y="48" font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif" font-size="25" font-weight="700" fill="#0f172a">引擎整体架构（重构后）</text>
+  <text x="48" y="76" font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif" font-size="14" fill="#475569">渲染数据流与资源所有权：Scene → RenderWorld → Passes → RenderGraph → RHI</text>
+  <g font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif">
+    
+  <g filter="url(#shadow)">
+    <rect x="70" y="112" width="245" height="86" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+    <text x="84" y="139" font-size="15" font-weight="700" fill="#1e3a8a">Scene / engine::View</text>
+    <text x="84" y="160" font-size="13" fill="#0f172a">节点、组件、动画、相机</text><text x="84" y="178" font-size="13" fill="#0f172a">camera / viewport / render target</text>
+  </g>
+  <line x1="315" y1="155" x2="430" y2="155" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <text x="372.5" y="148" font-size="12" fill="#2563eb" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">update / extract</text>
+  <g filter="url(#shadow)">
+    <rect x="430" y="112" width="270" height="86" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.8"/>
+    <text x="444" y="139" font-size="15" font-weight="700" fill="#134e4a">RenderWorld</text>
+    <text x="444" y="160" font-size="13" fill="#0f172a">每帧/每 View 只读快照</text><text x="444" y="178" font-size="13" fill="#0f172a">DrawItem、灯光、材质与资源 ID</text>
+  </g>
+  <line x1="700" y1="155" x2="815" y2="155" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow-teal)"/>
+    <text x="757.5" y="148" font-size="12" fill="#0f766e" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">消费快照</text>
+  <g filter="url(#shadow)">
+    <rect x="815" y="112" width="315" height="86" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.8"/>
+    <text x="829" y="139" font-size="15" font-weight="700" fill="#4c1d95">RenderPassModule + PipelineProfile</text>
+    <text x="829" y="160" font-size="13" fill="#0f172a">声明 pass 输入/输出与配置</text><text x="829" y="178" font-size="13" fill="#0f172a">Renderer 只选择 profile</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="70" y="286" width="270" height="104" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+    <text x="84" y="313" font-size="15" font-weight="700" fill="#1e3a8a">RenderResourceRegistry</text>
+    <text x="84" y="334" font-size="13" fill="#0f172a">场景对象 GPU 资源</text><text x="84" y="352" font-size="13" fill="#0f172a">稳定 ID + version</text><text x="84" y="370" font-size="13" fill="#0f172a">descriptor / UBO / buffer / texture</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="390" y="286" width="300" height="104" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.8"/>
+    <text x="404" y="313" font-size="15" font-weight="700" fill="#4c1d95">RenderGraph</text>
+    <text x="404" y="334" font-size="13" fill="#0f172a">pass 编译、裁剪、布局规划</text><text x="404" y="352" font-size="13" fill="#0f172a">瞬态纹理池与 RenderTarget 所有权</text><text x="404" y="370" font-size="13" fill="#0f172a">pass GPU state</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="740" y="286" width="320" height="104" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
+    <text x="754" y="313" font-size="15" font-weight="700" fill="#14532d">PipelineCache</text>
+    <text x="754" y="334" font-size="13" fill="#0f172a">PipelineKey / DescriptorLayout 去重</text><text x="754" y="352" font-size="13" fill="#0f172a">消费 .zmat v2 反射元数据</text><text x="754" y="370" font-size="13" fill="#0f172a">可选持久化 VkPipelineCache</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="70" y="468" width="270" height="104" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+    <text x="84" y="495" font-size="15" font-weight="700" fill="#78350f">Platform / VFS / Assets</text>
+    <text x="84" y="516" font-size="13" fill="#0f172a">Surface、PlatformContext</text><text x="84" y="534" font-size="13" fill="#0f172a">DirectoryFS / AndroidAssetFS</text><text x="84" y="552" font-size="13" fill="#0f172a">AssetManager：异步、取消、reload</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="390" y="468" width="300" height="104" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.8"/>
+    <text x="404" y="495" font-size="15" font-weight="700" fill="#1e293b">rhi::RHI</text>
+    <text x="404" y="516" font-size="13" fill="#0f172a">帧调度 / 2 frames in flight</text><text x="404" y="534" font-size="13" fill="#0f172a">统一资源、draw、present 接口</text><text x="404" y="552" font-size="13" fill="#0f172a">UploadManager 批量上传入口</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="740" y="468" width="320" height="104" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.8"/>
+    <text x="754" y="495" font-size="15" font-weight="700" fill="#134e4a">VulkanUploadManager</text>
+    <text x="754" y="516" font-size="13" fill="#0f172a">staging ring + 批量 copy/blit</text><text x="754" y="534" font-size="13" fill="#0f172a">transfer queue（回退 graphics）</text><text x="754" y="552" font-size="13" fill="#0f172a">flush / fence / retire</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="390" y="640" width="670" height="90" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+    <text x="404" y="667" font-size="15" font-weight="700" fill="#7f1d1d">Vulkan Backend</text>
+    <text x="404" y="688" font-size="13" fill="#0f172a">Device / Queue / Swapchain / RenderTarget</text><text x="404" y="706" font-size="13" fill="#0f172a">2 frames in flight 同步 · deferred retire · 批量上传 · PipelineCache</text>
+  </g>
+  <g>
+    <rect x="70" y="640" width="270" height="90" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="82" y="664" font-size="12.5" fill="#1e293b">资源所有权：Renderer 持有 RHI、VFS、AssetManager、PipelineCache、Registry；RenderGraph 持有 pass 资源与 RenderTarget。</text>
+  </g>
+
+  <line x1="520" y1="198" x2="280" y2="286" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow-teal)"/>
+    <text x="410" y="238" font-size="12" fill="#0f766e" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">prepare / commit_frame</text>
+  <line x1="970" y1="198" x2="970" y2="286" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="1038" y="235" font-size="12" fill="#7c3aed" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">pass 声明 / 执行</text>
+  <line x1="205" y1="468" x2="205" y2="390" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+    <text x="253" y="422" font-size="12" fill="#b45309" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">asset / VFS</text>
+  <line x1="690" y1="338" x2="740" y2="338" stroke="#16a34a" stroke-width="2" marker-end="url(#arrow-green)"/>
+    <text x="715" y="328" font-size="12" fill="#16a34a" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">管线</text>
+  <line x1="800" y1="390" x2="630" y2="468" stroke="#16a34a" stroke-width="2" marker-end="url(#arrow-green)"/>
+    <text x="749" y="425" font-size="12" fill="#16a34a" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">pipeline</text>
+  <line x1="260" y1="390" x2="470" y2="468" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <text x="329" y="437" font-size="12" fill="#2563eb" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">GPU 资源</text>
+  <line x1="540" y1="390" x2="540" y2="468" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="540" y="422" font-size="12" fill="#7c3aed" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">draw / RT</text>
+  <line x1="740" y1="520" x2="690" y2="520" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow-teal)"/>
+    <text x="663" y="510" font-size="12" fill="#0f766e" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">批量上传</text>
+  <line x1="540" y1="572" x2="540" y2="640" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+    <text x="592" y="599" font-size="12" fill="#475569" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">提交命令</text>
+  <line x1="900" y1="572" x2="900" y2="640" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+    <text x="948" y="599" font-size="12" fill="#475569" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">上传 / 提交</text>
+
+  </g>
+</svg>

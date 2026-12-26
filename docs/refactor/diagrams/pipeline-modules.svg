@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" role="img" aria-label="声明式渲染管线与 Pass 模块">
+  <defs>
+    
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b45309"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#dc2626"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="700" fill="#f8fafc"/>
+  <text x="48" y="48" font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif" font-size="25" font-weight="700" fill="#0f172a">声明式渲染管线与 Pass 模块</text>
+  <text x="48" y="76" font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif" font-size="14" fill="#475569">从 Renderer 硬编码 pass 到 Profile 选择、Pass 声明、RenderGraph 统一执行的边界</text>
+  <g font-family="Segoe UI, Microsoft YaHei, Noto Sans SC, sans-serif">
+    
+  <g filter="url(#shadow)">
+    <rect x="450" y="108" width="300" height="72" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.8"/>
+    <text x="464" y="135" font-size="15" font-weight="700" fill="#1e293b">RendererConfig::profile</text>
+    <text x="464" y="156" font-size="13" fill="#0f172a">&quot;default&quot; / 未来可扩展 profile</text>
+  </g>
+  <line x1="600" y1="180" x2="600" y2="225" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+    
+  <g filter="url(#shadow)">
+    <rect x="390" y="225" width="420" height="86" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.8"/>
+    <text x="404" y="252" font-size="15" font-weight="700" fill="#4c1d95">PipelineProfile</text>
+    <text x="404" y="273" font-size="13" fill="#0f172a">选择 pass 组合、采样与尺寸配置</text><text x="404" y="291" font-size="13" fill="#0f172a">创建 RenderPassModule 并挂载到 RenderGraph</text>
+  </g>
+
+  <line x1="470" y1="311" x2="175" y2="395" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="322.5" y="346" font-size="12" fill="#7c3aed" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">main pass</text>
+  <line x1="560" y1="311" x2="435" y2="395" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="497.5" y="346" font-size="12" fill="#7c3aed" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">bloom</text>
+  <line x1="640" y1="311" x2="695" y2="395" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="667.5" y="346" font-size="12" fill="#7c3aed" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">grading</text>
+  <line x1="730" y1="311" x2="955" y2="395" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+    <text x="842.5" y="346" font-size="12" fill="#7c3aed" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">output</text>
+
+  <g filter="url(#shadow)">
+    <rect x="70" y="395" width="220" height="104" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+    <text x="84" y="422" font-size="15" font-weight="700" fill="#1e3a8a">LightRenderer</text>
+    <text x="84" y="443" font-size="13" fill="#0f172a">主渲染 pass</text><text x="84" y="461" font-size="13" fill="#0f172a">声明颜色/速度/深度附件</text><text x="84" y="479" font-size="13" fill="#0f172a">消费 RenderWorld</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="320" y="395" width="230" height="104" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.8"/>
+    <text x="334" y="422" font-size="15" font-weight="700" fill="#134e4a">Bloom Down / Up</text>
+    <text x="334" y="443" font-size="13" fill="#0f172a">4 级 downsample</text><text x="334" y="461" font-size="13" fill="#0f172a">4 级 upsample</text><text x="334" y="479" font-size="13" fill="#0f172a">声明纹理采样与输出</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="580" y="395" width="230" height="104" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+    <text x="594" y="422" font-size="15" font-weight="700" fill="#78350f">ColorGradingRenderer</text>
+    <text x="594" y="443" font-size="13" fill="#0f172a">颜色分级 pass</text><text x="594" y="461" font-size="13" fill="#0f172a">采样 main / bloom</text><text x="594" y="479" font-size="13" fill="#0f172a">输出 grading 纹理</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="840" y="395" width="230" height="104" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
+    <text x="854" y="422" font-size="15" font-weight="700" fill="#14532d">QuadRenderer</text>
+    <text x="854" y="443" font-size="13" fill="#0f172a">最终输出 pass</text><text x="854" y="461" font-size="13" fill="#0f172a">写入 swapchain / 离屏 target</text>
+  </g>
+
+  <line x1="180" y1="499" x2="430" y2="560" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <text x="305" y="522.5" font-size="12" fill="#2563eb" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">声明资源</text>
+  <line x1="435" y1="499" x2="530" y2="560" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow-teal)"/>
+    <text x="482.5" y="522.5" font-size="12" fill="#0f766e" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">声明资源</text>
+  <line x1="695" y1="499" x2="640" y2="560" stroke="#b45309" stroke-width="2" marker-end="url(#arrow-amber)"/>
+    <text x="667.5" y="522.5" font-size="12" fill="#b45309" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">声明资源</text>
+  <line x1="955" y1="499" x2="765" y2="560" stroke="#16a34a" stroke-width="2" marker-end="url(#arrow-green)"/>
+    <text x="860" y="522.5" font-size="12" fill="#16a34a" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">声明资源</text>
+
+  <g filter="url(#shadow)">
+    <rect x="390" y="560" width="420" height="86" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.8"/>
+    <text x="404" y="587" font-size="15" font-weight="700" fill="#4c1d95">RenderGraph</text>
+    <text x="404" y="608" font-size="13" fill="#0f172a">编译/裁剪/布局规划/瞬态池</text><text x="404" y="626" font-size="13" fill="#0f172a">执行 pass；持有 RenderTarget 与 pass GPU State</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="70" y="560" width="250" height="86" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+    <text x="84" y="587" font-size="15" font-weight="700" fill="#1e3a8a">FgRenderPass GPU State</text>
+    <text x="84" y="608" font-size="13" fill="#0f172a">Pipeline / DescriptorSet / Sampler</text>
+  </g>
+  <g filter="url(#shadow)" opacity="0.72">
+    <rect x="860" y="560" width="270" height="86" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="7 5"/>
+    <text x="874" y="587" font-size="15" font-weight="700" fill="#475569">已移除的旧结构</text>
+    <text x="874" y="608" font-size="13" fill="#475569">RendererInterface 字符串路由</text><text x="874" y="626" font-size="13" fill="#475569">RenderPass / Framebuffer / ImageView</text>
+  </g>
+  <line x1="320" y1="603" x2="390" y2="603" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+    <text x="355" y="596" font-size="12" fill="#2563eb" text-anchor="middle" paint-order="stroke" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round">拥有</text>
+  <g>
+    <rect x="70" y="665" width="1060" height="24" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="82" y="689" font-size="12.5" fill="#1e293b">默认 profile 保持 main + bloom + color grading + output；TAA / shadow 仅作为可扩展模块保留，不改变默认输出。</text>
+  </g>
+
+  </g>
+</svg>
