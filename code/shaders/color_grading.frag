@@ -5,6 +5,10 @@ layout (binding = 1) uniform sampler2D bloom;
 
 layout (binding = 2) uniform sampler3D lut_sampler;
 
+layout (push_constant) uniform PushConstants {
+    float exposure;
+} pc;
+
 layout(location = 0) in vec2 uv;
 
 layout(location = 0) out vec4 out_color;
@@ -31,7 +35,7 @@ void main() {
     vec4 b = texture(bloom, uv);
     // vec4 b = vec4(0.0f);
     
-    out_color.rgb = c.rgb + b.rgb;
+    out_color.rgb = (c.rgb + b.rgb) * pc.exposure;
     out_color.rgb = color_grade(lut_sampler, out_color.rgb);
     out_color.a = 1.0f;
 }

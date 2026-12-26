@@ -19,6 +19,7 @@ namespace core {
         virtual void declare_pass(FgRenderPass& renderpass, const PassDeclareContext& ctx) override;
         virtual void prepare(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
         virtual void execute(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
+        bool resolve_clear_color(const RenderWorld& world, glm::vec4& clear_color) override;
 
         void set_spot_shadow_inputs(bool enabled) { _declare_spot_shadow_inputs = enabled; }
         void set_point_shadow_inputs(bool enabled) { _declare_point_shadow_inputs = enabled; }

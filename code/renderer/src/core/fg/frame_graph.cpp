@@ -1037,6 +1037,13 @@ void RenderGraph::execute(const RenderWorld& world, RenderResourceRegistry& regi
                 }
             }
 
+            if (auto module = pass->get_module()) {
+                glm::vec4 resolved_clear_color;
+                if (module->resolve_clear_color(world, resolved_clear_color)) {
+                    params.ci.color = resolved_clear_color;
+                }
+            }
+
             _rhi->begin_render_pass(res.render_target, params);
         }
 

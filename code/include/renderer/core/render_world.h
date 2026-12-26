@@ -210,6 +210,8 @@ namespace zr {
             uint64_t serial{0};
             uint32_t frame_id{0};
             rhi::Viewport viewport{};
+            glm::vec4 clear_color{1.0f, 1.0f, 1.0f, 1.0f};
+            float exposure{1.0f};
 
             CameraSnapshot camera;
             LightSnapshot lights;

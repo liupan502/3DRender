@@ -63,6 +63,9 @@ EngineShaderLayout color_grading() {
         binding_desc(kColorGradingColor, 0, rhi::DescriptorType::DT_SAMPLER_2D),
         binding_desc(kColorGradingBloom, 1, rhi::DescriptorType::DT_SAMPLER_2D),
         binding_desc(kColorGradingLut, 2, rhi::DescriptorType::DT_SAMPLER_2D),
+    }, {
+        rhi::PushConstantRange{rhi::ShaderStageType::SST_FRAGMENT, 0,
+                               static_cast<uint32_t>(sizeof(float))},
     });
 }
 

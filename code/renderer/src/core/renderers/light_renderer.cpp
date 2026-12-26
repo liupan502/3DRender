@@ -32,6 +32,12 @@ LightRenderer::LightRenderer() {
 
 }
 
+bool LightRenderer::resolve_clear_color(const RenderWorld& world,
+                                        glm::vec4& clear_color) {
+    clear_color = world.clear_color;
+    return true;
+}
+
 void LightRenderer::declare_pass(FgRenderPass& main_pass, const PassDeclareContext& ctx) {
     const rhi::SampleCount samples = ctx.sample_count;
     const rhi::SwapchainInfo swapchain_info = ctx.swapchain_info;

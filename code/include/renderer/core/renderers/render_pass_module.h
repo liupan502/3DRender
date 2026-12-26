@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
 
 #include <rhi/rhi.h>
 #include <core/render_cache.h>
@@ -43,6 +44,16 @@ namespace zr {
                                  const PassResources& res) = 0;
             virtual void execute(const RenderFrameContext& ctx, FgRenderPass& pass,
                                  const PassResources& res) = 0;
+
+            /// Optional per-frame override for the render pass color clear value.
+            /// Return true when the pass wants to use `clear_color` instead of
+            /// the statically declared attachment color_clear_val.
+            virtual bool resolve_clear_color(const RenderWorld& world,
+                                             glm::vec4& clear_color) {
+                (void)world;
+                (void)clear_color;
+                return false;
+            }
 
             inline void set_aa_option(AAOption aa_option) { _aa_option = aa_option; }
             inline AAOption get_aa_option() const { return _aa_option; }

@@ -304,6 +304,8 @@ FrameResult Renderer::render(engine::View& view) {
 
     _impl->extractor.extract(*scene, camera.get(), effective_viewport,
                              _impl->frame_id, _impl->render_world);
+    _impl->render_world.clear_color = view.get_clear_color();
+    _impl->render_world.exposure = view.get_exposure();
     _impl->camera_info.view_mat = _impl->render_world.camera.view_mat;
     _impl->camera_info.proj_mat = _impl->render_world.camera.proj_mat;
 

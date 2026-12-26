@@ -5,6 +5,7 @@
 #include <core/pipeline.h>
 #include <core/render_cache.h>
 #include <scenegraph/components/texture.h>
+#include <cstring>
 using namespace zr::core;
 
 void ColorGradingRenderer::declare_pass(FgRenderPass& renderpass, const PassDeclareContext& ctx) {
@@ -70,6 +71,11 @@ void ColorGradingRenderer::prepare_desc(const RenderFrameContext& ctx, FgRenderP
                 shader_layouts::kColorGradingLut, texture.sampler, texture.texture);
         }
     }
+
+    const float exposure = ctx.world ? ctx.world->exposure : 1.0f;
+    _push_constants.resize(sizeof(float));
+    std::memcpy(_push_constants.data(), &exposure, sizeof(float));
+    _push_constant_stages = rhi::ShaderStageType::SST_FRAGMENT;
 
     reset_viewport(render_pass);
 }

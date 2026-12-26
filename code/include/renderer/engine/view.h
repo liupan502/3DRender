@@ -39,6 +39,12 @@ namespace zr {
             void set_render_target(rhi::RenderTargetRef target);
             rhi::RenderTargetRef get_render_target() const;
 
+            void set_clear_color(const glm::vec4& color);
+            const glm::vec4& get_clear_color() const;
+
+            void set_exposure(float exposure);
+            float get_exposure() const;
+
             // sync viewport aspect ratio into PerspectiveCamera
             void update();
 
@@ -50,6 +56,8 @@ namespace zr {
             std::shared_ptr<sg::Scene> _scene;
             rhi::Viewport _viewport{};
             rhi::RenderTargetRef _render_target;
+            glm::vec4 _clear_color{1.0f, 1.0f, 1.0f, 1.0f};
+            float _exposure{1.0f};
         };
 
     }

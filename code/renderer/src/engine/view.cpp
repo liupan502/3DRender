@@ -58,6 +58,22 @@ rhi::RenderTargetRef View::get_render_target() const {
     return _render_target;
 }
 
+void View::set_clear_color(const glm::vec4& color) {
+    _clear_color = color;
+}
+
+const glm::vec4& View::get_clear_color() const {
+    return _clear_color;
+}
+
+void View::set_exposure(float exposure) {
+    _exposure = exposure;
+}
+
+float View::get_exposure() const {
+    return _exposure;
+}
+
 void View::update() {
     if (!_camera) {
         return;
