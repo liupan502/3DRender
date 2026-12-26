@@ -5,8 +5,10 @@
 #include <string>
 
 #include <rhi/rhi.h>
+#include <core/shadow_data.h>
 
 namespace zr {
+    using core::ShadowDebugMode;
     namespace engine {
         class View;
     }
@@ -34,6 +36,21 @@ namespace zr {
         /// Optional asset root for the per-renderer VFS. Empty keeps using the
         /// compatibility FileHelper base directory.
         std::string asset_base_dir;
+        /// Directional shadow map resolution per cascade (fixed, independent
+        /// of swapchain).
+        uint32_t shadow_map_size{2048};
+        /// Spot shadow map resolution per shadow slot layer.
+        uint32_t spot_shadow_map_size{1024};
+        /// Point shadow cube face resolution per face (six faces per slot).
+        uint32_t point_shadow_map_size{512};
+        /// Upper bound on per-light directional cascade count (clamped 1..4).
+        uint32_t shadow_max_cascades{core::kMaxShadowCascades};
+        /// Shadow debug visualization mode; Off preserves normal rendering.
+        core::ShadowDebugMode shadow_debug_mode{core::ShadowDebugMode::Off};
+        /// Shadow filter preset. Pcf preserves the original shadow output;
+        /// Pcss enables blocker-search soft shadows. Individual lights may
+        /// override this via ShadowSettings::use_quality_override.
+        core::ShadowQuality shadow_quality{core::ShadowQuality::Pcf};
     };
 
     enum class FrameResult {

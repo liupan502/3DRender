@@ -57,6 +57,10 @@ namespace rhi
         virtual uint32_t swapchain_generation() const = 0;
         virtual bool swapchain_needs_recreate() const = 0;
         virtual void request_swapchain_resize(uint32_t width, uint32_t height) = 0;
+        /// True when the device supports cube array image views/sampling
+        /// (VkPhysicalDeviceFeatures::imageCubeArray). Used to gate point
+        /// shadow cube-array resources safely.
+        virtual bool supports_image_cube_array() const = 0;
         virtual void transition_texture(TextureRef texture,
                                         TextureLayout old_layout,
                                         TextureLayout new_layout) = 0;
@@ -71,6 +75,8 @@ namespace rhi
             uint32_t len, uint32_t offset) = 0;
 
         virtual TextureRef create_texture(const TextureCreateInfo& info) = 0;
+
+        virtual TextureViewRef create_texture_view(const TextureViewCreateInfo& info) = 0;
 
         virtual void update_texture(TextureRef tex, void* data, uint32_t len,
             uint32_t base_layer, uint32_t mip_level, bool generated_mip_map) = 0;
@@ -99,6 +105,9 @@ namespace rhi
             uint32_t dst_array_element, uint32_t offset, uint32_t len) = 0;
         
         virtual void update_desc_texture(DescriptorSetRef desc, SampleStateRef sampler, TextureRef tex, uint32_t binding_idx) = 0;
+
+        virtual void update_desc_texture_view(DescriptorSetRef desc, SampleStateRef sampler,
+            TextureViewRef view, uint32_t binding_idx) = 0;
 
         virtual void begin_render_pass(RenderTargetRef rt, const RenderPassParams& params) = 0;
 

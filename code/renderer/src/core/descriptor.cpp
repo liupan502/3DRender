@@ -177,6 +177,17 @@ void DescriptorSet::update_desc_set_texture_at(
     _rhi->update_desc_texture(desc_set, sampler, image_view, binding_idx);
 }
 
+void DescriptorSet::update_desc_set_texture_view_at(
+        uint32_t binding_idx, rhi::SampleStateRef sampler,
+        rhi::TextureViewRef view) {
+    rhi::DescriptorSetRef desc_set = current_rhi_desc_set();
+    if (!desc_set) {
+        return;
+    }
+    _rhi->update_desc_texture_view(desc_set, std::move(sampler), std::move(view),
+                                   binding_idx);
+}
+
 bool DescriptorSet::find_binding(const std::string& name,
                                  uint32_t& out_binding) const {
     return _layout_desc.find_binding(name, out_binding);
@@ -203,5 +214,17 @@ bool DescriptorSet::update_desc_set_texture_named(
     }
     update_desc_set_texture_at(binding_idx, std::move(sampler),
                                std::move(img_view));
+    return true;
+}
+
+bool DescriptorSet::update_desc_set_texture_view_named(
+        const std::string& name, rhi::SampleStateRef sampler,
+        rhi::TextureViewRef view) {
+    uint32_t binding_idx = 0;
+    if (!find_binding(name, binding_idx)) {
+        return false;
+    }
+    update_desc_set_texture_view_at(binding_idx, std::move(sampler),
+                                    std::move(view));
     return true;
 }

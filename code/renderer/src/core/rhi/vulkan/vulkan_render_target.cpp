@@ -15,31 +15,67 @@ VulkanRenderTarget::VulkanRenderTarget(std::shared_ptr<zr::RenderContext> contex
         return;
     }
 
+    auto resolve_attachment_view = [&](const Attachment& attachment) -> VkImageView {
+        if (!attachment.second) {
+            return VK_NULL_HANDLE;
+        }
+        const auto& att_info = attachment.first;
+        auto vk_tex = std::static_pointer_cast<VulkanTexture>(attachment.second);
+        if (!vk_tex || vk_tex->get_image() == VK_NULL_HANDLE) {
+            return VK_NULL_HANDLE;
+        }
+        if (att_info.view) {
+            auto vk_view = std::static_pointer_cast<VulkanTextureView>(att_info.view);
+            if (vk_view && vk_view->get_image_view() != VK_NULL_HANDLE) {
+                _attachment_views.push_back(att_info.view);
+                return vk_view->get_image_view();
+            }
+        }
+        const bool plain_2d = vk_tex->get_texture_type() == TextureType::Texture2D &&
+                              att_info.layer == 0 && att_info.level == 0 &&
+                              vk_tex->get_array_layer_count() == 1;
+        if (plain_2d) {
+            return vk_tex->get_image_view();
+        }
+        TextureViewCreateInfo view_ci{};
+        view_ci.texture = attachment.second;
+        view_ci.base_mip_level = att_info.level;
+        view_ci.mip_level_count = 1;
+        view_ci.base_array_layer = att_info.layer;
+        view_ci.array_layer_count = 1;
+        auto view = std::make_shared<VulkanTextureView>(_context, view_ci);
+        if (!view || view->get_image_view() == VK_NULL_HANDLE) {
+            return VK_NULL_HANDLE;
+        }
+        _attachment_views.push_back(view);
+        return view->get_image_view();
+    };
+
     std::vector<VkImageView> views;
     views.reserve(info.color_attachments.size() + info.resolve_attachments.size() + 2);
     for (size_t i = 0; i < info.color_attachments.size(); ++i) {
         const auto& color = info.color_attachments[i];
-        if (!color.second) {
+        VkImageView color_view = resolve_attachment_view(color);
+        if (color_view == VK_NULL_HANDLE) {
             return;
         }
-        auto vk_color = std::static_pointer_cast<VulkanTexture>(color.second);
-        views.push_back(vk_color->get_image_view());
+        views.push_back(color_view);
         if (i < info.resolve_attachments.size() &&
             info.resolve_attachments[i].first.fmt != ColorFormat::None) {
             const auto& resolve = info.resolve_attachments[i];
-            if (!resolve.second) {
+            VkImageView resolve_view = resolve_attachment_view(resolve);
+            if (resolve_view == VK_NULL_HANDLE) {
                 return;
             }
-            auto vk_resolve = std::static_pointer_cast<VulkanTexture>(resolve.second);
-            views.push_back(vk_resolve->get_image_view());
+            views.push_back(resolve_view);
         }
     }
     if (info.depth_attachment.first.fmt != ColorFormat::None) {
-        if (!info.depth_attachment.second) {
+        VkImageView depth_view = resolve_attachment_view(info.depth_attachment);
+        if (depth_view == VK_NULL_HANDLE) {
             return;
         }
-        auto vk_depth = std::static_pointer_cast<VulkanTexture>(info.depth_attachment.second);
-        views.push_back(vk_depth->get_image_view());
+        views.push_back(depth_view);
     }
 
     uint32_t width = 1;

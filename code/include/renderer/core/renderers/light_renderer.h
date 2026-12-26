@@ -20,6 +20,9 @@ namespace core {
         virtual void prepare(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
         virtual void execute(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) override;
 
+        void set_spot_shadow_inputs(bool enabled) { _declare_spot_shadow_inputs = enabled; }
+        void set_point_shadow_inputs(bool enabled) { _declare_point_shadow_inputs = enabled; }
+
         protected:
         UniformBufferObject create_uniform_buffer_obj(const RenderFrameContext& ctx,
                         const DrawItem& item);
@@ -33,6 +36,10 @@ namespace core {
         private:
         std::shared_ptr<UniformBuffer> _velocity_uniform_buf;
         std::shared_ptr<UniformBuffer> _light_counts_buf;
+        rhi::SampleStateRef _shadow_sampler;
+        rhi::SampleStateRef _shadow_raw_sampler;
+        bool _declare_spot_shadow_inputs{true};
+        bool _declare_point_shadow_inputs{true};
 
         glm::mat4 _pre_view_mat;
         glm::mat4 _pre_proj_mat;

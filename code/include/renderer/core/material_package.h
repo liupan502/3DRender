@@ -27,6 +27,12 @@ namespace core {
 inline constexpr const char* kDefaultMaterialPackage =
     "shaders/spv/material/materials.zmat";
 
+/// Legacy custom-material texture binding range. New engine bindings must be
+/// placed in an explicitly reserved range instead of overlapping [21, 31].
+inline constexpr uint32_t kCustomMaterialTextureBindingMin = 21;
+inline constexpr uint32_t kCustomMaterialTextureBindingMax = 31;
+inline constexpr uint32_t kDefaultCustomMaterialTextureBinding = 21;
+
 /// std140 parameter metadata stored in the package parameter table.
 struct ShaderParamInfo {
     std::string name;
@@ -44,6 +50,26 @@ struct ShaderBindingInfo {
     uint16_t stage_flags{0};      // matches rhi::ShaderStageType bits
     uint32_t descriptor_count{0};
 };
+
+/// Returns true when a material descriptor binding is owned by the engine and
+/// must not be used by a custom .mat texture. Besides the base bindings
+/// (0, 2, 8, 9, 10..20, 25) this covers the shadow reserved range [32, 38].
+bool is_engine_reserved_material_binding(uint32_t binding);
+
+/// Minimal texture binding description used to validate .mat texture slots
+/// against a compiled shader variant's reflected bindings.
+struct MaterialTextureBindingRef {
+    std::string name;
+    uint32_t binding{0};
+};
+
+/// Validate custom material texture bindings against the allowed range, the
+/// engine-reserved set and a variant's reflected binding list. Returns false
+/// and fills `error` with a clear reason when a collision is detected.
+bool validate_custom_texture_bindings(
+    const std::vector<ShaderBindingInfo>& reflected_bindings,
+    const std::vector<MaterialTextureBindingRef>& textures,
+    std::string* error = nullptr);
 
 /// Reflected push constant range stored in the package push constant table.
 struct ShaderPushConstantInfo {

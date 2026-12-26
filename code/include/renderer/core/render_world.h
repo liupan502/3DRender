@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -11,6 +12,8 @@
 
 #include <rhi/rhi.h>
 #include <core/pipeline.h>
+#include <core/shadow_data.h>
+#include <scenegraph/bounding_box.h>
 #include <scenegraph/components/light.h>
 #include <scenegraph/components/skin.h>
 #include <scenegraph/components/camera.h>
@@ -30,6 +33,9 @@ namespace zr {
             glm::mat4 view_mat{1.0f};
             glm::mat4 proj_mat{1.0f};
             glm::vec3 position{0.0f};
+            float near_plane{0.1f};
+            float far_plane{100.0f};
+            bool perspective{false};
             bool valid{false};
         };
 
@@ -56,6 +62,10 @@ namespace zr {
             sg::Material::FragmentUniformBufferObject fragment_data{};
             std::vector<uint8_t> custom_param_data;
             bool has_custom_buffer{false};
+            bool cast_shadow{true};
+            bool receive_shadow{true};
+            bool alpha_mask{false};
+            float alpha_cutoff{0.5f};
             TextureSnapshot diffuse_texture;
             std::vector<MaterialTextureSnapshot> custom_textures;
         };
@@ -65,6 +75,7 @@ namespace zr {
             uint32_t version{0};
             std::shared_ptr<sg::Mesh> mesh;
             bool is_dynamic{false};
+            sg::BoundingBox local_bounds;
         };
 
         struct SkinSnapshot {
@@ -77,16 +88,59 @@ namespace zr {
 
         struct DirectionalLightSnapshot {
             sg::DirectionalLight::DirectionalLightInfo info{};
+            sg::ShadowSettings shadow;
+            bool cast_shadow{false};
+        };
+
+        /// Snapshot of the active directional shadow map. Cascade-aware so the
+        /// shadow pass and material sampling can consume one layer per cascade
+        /// and future light types (G3) can extend it without changing pass
+        /// contracts.
+        struct DirectionalShadowSnapshot {
+            bool enabled{false};
+            uint32_t light_index{UINT32_MAX};
+            uint32_t caster_count{0};
+            uint32_t cascade_count{1};
+            uint32_t max_cascades{kMaxShadowCascades};
+            uint32_t map_size{2048};
+            /// Cascade 0 light matrix (kept for single-cascade compatibility).
+            glm::mat4 light_view_proj{1.0f};
+            std::array<glm::mat4, kMaxShadowCascades> cascade_light_view_proj{};
+            /// View-space far depth of each cascade.
+            std::array<float, kMaxShadowCascades> split_depths{};
+            std::array<float, kMaxShadowCascades> cascade_texel_size{};
+            glm::mat4 camera_view{1.0f};
+            glm::vec3 light_direction{0.0f, 1.0f, 0.0f};
+            float depth_bias{0.0015f};
+            float normal_bias{0.02f};
+            float softness{1.0f};
+            float light_size{kDefaultShadowLightSize};
+            float near_plane{0.01f};
+            float far_plane{100.0f};
+            float max_distance{100.0f};
+            float blend_fraction{0.1f};
+            float world_texel_size{0.0f};
+            ShadowQuality quality{ShadowQuality::Pcf};
+            /// Per-cascade culled caster counts (indexed by cascade). The
+            /// shared RenderWorld::shadow_casters list is preserved for spot
+            /// and point shadow passes.
+            std::array<uint32_t, kMaxShadowCascades> cascade_caster_count{};
+            sg::BoundingBox world_bounds;
+            ShadowDebugMode debug_mode{ShadowDebugMode::Off};
         };
 
         struct PointLightSnapshot {
             sg::PointLight::PointLightInfo info{};
             glm::vec4 world_position{0.0f, 0.0f, 0.0f, 1.0f};
+            sg::ShadowSettings shadow;
+            bool cast_shadow{false};
         };
 
         struct SpotLightSnapshot {
             sg::SpotLight::SpotLightInfo info{};
             glm::vec4 world_position{0.0f, 0.0f, 0.0f, 1.0f};
+            sg::ShadowSettings shadow;
+            bool cast_shadow{false};
         };
 
         struct EnvironmentLightSnapshot {
@@ -142,11 +196,22 @@ namespace zr {
 
             CameraSnapshot camera;
             LightSnapshot lights;
+            DirectionalShadowSnapshot shadow;
+            std::array<SpotShadowSnapshot, kMaxShadowedSpotLights> spot_shadows{};
+            std::array<PointShadowSnapshot, kMaxShadowedPointLights> point_shadows{};
+            uint32_t spot_shadow_count{0};
+            uint32_t point_shadow_count{0};
 
             std::vector<DrawItem> draw_items;
             std::vector<DrawItem> opaque_items;
             std::vector<DrawItem> transparent_items;
             std::vector<DrawItem> double_sided_transparent_items;
+            std::vector<DrawItem> shadow_casters;
+            /// Indices into shadow_casters retained by each directional
+            /// cascade light-frustum cull. Empty when directional shadows are
+            /// disabled.
+            std::array<std::vector<uint32_t>, kMaxShadowCascades>
+                cascade_shadow_caster_indices;
 
             std::vector<MeshSnapshot> meshes;
             std::vector<MaterialSnapshot> materials;
@@ -186,6 +251,67 @@ namespace zr {
                          const rhi::Viewport& viewport,
                          uint32_t frame_id,
                          RenderWorld& out);
+
+            /// Shadow map resolution used when fitting the directional light.
+            /// Defaults to 2048 to match the default pipeline profile.
+            /// Oversized values are clamped to kMaxShadowMapResolution; zero
+            /// disables shadow map fitting for that light type.
+            void set_shadow_map_size(uint32_t size) {
+                _shadow_map_size = normalize_shadow_map_resolution(size);
+            }
+            uint32_t shadow_map_size() const { return _shadow_map_size; }
+
+            /// Per-type shadow map resolutions for spot layers and point cube
+            /// faces. Defaults match the default pipeline profile.
+            void set_spot_shadow_map_size(uint32_t size) {
+                _spot_shadow_map_size = normalize_shadow_map_resolution(size);
+            }
+            uint32_t spot_shadow_map_size() const {
+                return _spot_shadow_map_size;
+            }
+            void set_point_shadow_map_size(uint32_t size) {
+                _point_shadow_map_size = normalize_shadow_map_resolution(size);
+            }
+            uint32_t point_shadow_map_size() const {
+                return _point_shadow_map_size;
+            }
+
+            /// Point cube-array shadows require VkPhysicalDeviceFeatures::
+            /// imageCubeArray. When unavailable the renderer disables point
+            /// shadow extraction/host passes gracefully.
+            void set_point_shadows_enabled(bool enabled) {
+                _point_shadows_enabled = enabled;
+            }
+            bool point_shadows_enabled() const {
+                return _point_shadows_enabled;
+            }
+
+            /// Upper bound on per-light cascade count (clamped to 1..4).
+            void set_shadow_max_cascades(uint32_t count) {
+                _shadow_max_cascades = normalize_shadow_max_cascades(count);
+            }
+            uint32_t shadow_max_cascades() const { return _shadow_max_cascades; }
+
+            void set_shadow_debug_mode(ShadowDebugMode mode) {
+                _shadow_debug_mode = normalize_shadow_debug_mode(mode);
+            }
+            ShadowDebugMode shadow_debug_mode() const { return _shadow_debug_mode; }
+
+            /// Renderer-wide shadow filter preset (PCF or PCSS). Individual
+            /// lights may override it through ShadowSettings.
+            void set_shadow_quality(ShadowQuality quality) {
+                _shadow_quality = normalize_shadow_quality(quality);
+            }
+            ShadowQuality shadow_quality() const { return _shadow_quality; }
+
+        private:
+            uint32_t _shadow_map_size{2048};
+            uint32_t _spot_shadow_map_size{1024};
+            uint32_t _point_shadow_map_size{512};
+            bool _point_shadows_enabled{true};
+            uint32_t _shadow_max_cascades{kMaxShadowCascades};
+            ShadowDebugMode _shadow_debug_mode{ShadowDebugMode::Off};
+            ShadowQuality _shadow_quality{ShadowQuality::Pcf};
         };
 
     }

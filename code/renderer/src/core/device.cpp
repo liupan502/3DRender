@@ -43,7 +43,15 @@ Device::Device(PhysicalDevice *physical_device) : _physical_device(physical_devi
     device_ci.enabledExtensionCount = 1;
     const char* extension_name = "VK_KHR_swapchain";
     device_ci.ppEnabledExtensionNames = &(extension_name);
-    device_ci.pEnabledFeatures = nullptr;
+
+    // Enable hardware features required by layered/cube-array render targets
+    // and anisotropic samplers when the physical device supports them.
+    VkPhysicalDeviceFeatures available_features{};
+    vkGetPhysicalDeviceFeatures(_physical_device->get(), &available_features);
+    VkPhysicalDeviceFeatures enabled_features{};
+    enabled_features.imageCubeArray = available_features.imageCubeArray;
+    enabled_features.samplerAnisotropy = available_features.samplerAnisotropy;
+    device_ci.pEnabledFeatures = &enabled_features;
 
     CALL_VK(vkCreateDevice(_physical_device->get(), &device_ci, nullptr, &_vk_device));
 

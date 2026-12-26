@@ -54,6 +54,10 @@ namespace rhi {
         // 该纹理会被当作传输源读取（例如生成 mipmap 时把自己作为 blit 源）。
         // 映射到后端的 VK_IMAGE_USAGE_TRANSFER_SRC_BIT。
         CpuReadable                       = 1ull << 11,
+        // Cube / CubeArray textures use face-size width/height instead of the
+        // legacy 4x3 cross-image layout. Render-targetable cubemaps should set
+        // this flag so dimensions match the render-target attachment size.
+        CubeFaceDimensions                = 1ull << 12,
     };
     using TextureCreateFlags = uint64_t;
 
@@ -86,12 +90,47 @@ namespace rhi {
         SampleCount samples = SampleCount::SC_COUNT_1;
     };
 
+    /// Backend-independent resolved texture allocation shape. Cube textures
+    /// without CubeFaceDimensions keep the legacy 4x3 cross-image semantics;
+    /// with the flag, width/height are already face dimensions.
+    struct TextureResolution {
+        uint32_t width{1};
+        uint32_t height{1};
+        uint32_t depth{1};
+        uint32_t array_layers{1};
+        uint32_t mip_levels{1};
+        bool cube{false};
+        bool face_dimensions{false};
+    };
+
+    TextureResolution resolve_texture_resolution(const TextureCreateInfo& info);
+
     class Texture : public Resource {
     public:
-    
     protected:
     TextureCreateInfo _create_info;
     };
+
+    /// Descriptor for a subresource view of a texture. Zero counts mean
+    /// "all remaining levels/layers"; a layer-count of 1 produces a 2D view
+    /// suitable for framebuffer attachments (including cubemap faces).
+    struct TextureViewCreateInfo {
+        std::shared_ptr<Texture> texture;
+        uint32_t base_mip_level = 0;
+        uint32_t mip_level_count = 0;
+        uint32_t base_array_layer = 0;
+        uint32_t array_layer_count = 0;
+    };
+
+    class TextureView : public Resource {
+    public:
+        explicit TextureView(const TextureViewCreateInfo& info) : _ci(info) {}
+        virtual ~TextureView() = default;
+        const TextureViewCreateInfo& get_create_info() const { return _ci; }
+    protected:
+        TextureViewCreateInfo _ci;
+    };
+    using TextureViewRef = std::shared_ptr<TextureView>;
 
     enum class BufferUsageFlagBit : uint32_t {
         None = 0,
@@ -273,6 +312,13 @@ namespace rhi {
         bool depth_write_enable = true;
         CompareOp depth_compare_op = CompareOp::CO_LESS;
 
+        // Depth bias rasterization state (defaults off, leaving material and
+        // existing engine pipelines unchanged).
+        bool depth_bias_enable = false;
+        float depth_bias_constant_factor = 0.0f;
+        float depth_bias_slope_scale = 0.0f;
+        float depth_bias_clamp = 0.0f;
+
         std::vector<ColorBlendAttachmentState> color_blend_attachments;
 
         Viewport viewport;
@@ -310,6 +356,7 @@ namespace rhi {
         uint32_t height = 0;
         uint32_t depth = 1;        
         rhi::ColorFormat fmt = ColorFormat::None;
+        rhi::TextureType type = TextureType::Texture2D;
         rhi::SampleCount samples = SampleCount::SC_COUNT_1;
         rhi::AttachmentLoadOp load_op = AttachmentLoadOp::ALO_CLEAR;
         rhi::AttachmentStoreOp store_op = AttachmentStoreOp::ASO_STORE;
@@ -328,6 +375,10 @@ namespace rhi {
         bool is_reused = true;
         rhi::TextureLayout initial_layout = rhi::TextureLayout::Undefined;
         rhi::TextureLayout final_layout = rhi::TextureLayout::Undefined;
+        // Optional explicit subresource view used by render target
+        // attachments. When null the backend derives a layer/face view from
+        // `layer` and `level`.
+        TextureViewRef view;
     };
 
     using Attachment = std::pair<AttachmentInfo, std::shared_ptr<Texture>>;

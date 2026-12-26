@@ -60,8 +60,14 @@ namespace zr {
             uint32_t get_mesh_index_count(uint64_t mesh_id) const;
             rhi::IndexFormat get_mesh_index_format(uint64_t mesh_id) const;
 
-            std::shared_ptr<DescriptorSet> get_descriptor_set(uint64_t node_id, Pipeline& pipeline);
+            std::shared_ptr<DescriptorSet> get_descriptor_set(uint64_t node_id,
+                                                              Pipeline& pipeline,
+                                                              uint32_t variant = 0);
             std::shared_ptr<UniformBuffer> get_node_uniform_buffer(uint64_t node_id);
+            /// Per-node shadow pass UBO. shadow_slot indexes the flat
+            /// directional/spot/point shadow UBO slot space.
+            std::shared_ptr<UniformBuffer> get_node_shadow_uniform_buffer(
+                uint64_t node_id, uint32_t shadow_slot = 0);
             glm::mat4 get_node_pre_world_mat(uint64_t node_id, const glm::mat4& fallback) const;
             void set_node_pre_world_mat(uint64_t node_id, const glm::mat4& mat);
 
@@ -80,6 +86,7 @@ namespace zr {
             std::shared_ptr<UniformBuffer> get_spot_light_buffer();
             std::shared_ptr<UniformBuffer> get_light_vertex_buffer();
             std::shared_ptr<UniformBuffer> get_sh_buffer();
+            std::shared_ptr<UniformBuffer> get_shadow_globals_buffer();
 
             // Diagnostics, mainly useful for tests.
             size_t node_count() const;

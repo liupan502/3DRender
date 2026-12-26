@@ -147,6 +147,82 @@ VkImageViewType VulkanTexture::texture_type_to_vk_image_view_type(TextureType ty
     }
 }
 
+VkImageView VulkanTexture::create_image_view_range(uint32_t base_mip_level,
+                                                   uint32_t mip_level_count,
+                                                   uint32_t base_array_layer,
+                                                   uint32_t array_layer_count) const {
+    auto device = _context->get_device();
+    if (!device || _vk_image == VK_NULL_HANDLE) {
+        return VK_NULL_HANDLE;
+    }
+    const uint32_t max_mips = std::max<uint32_t>(1, _create_info.mip_num);
+    const uint32_t max_layers = std::max<uint32_t>(1, _array_layer_count);
+    if (base_mip_level >= max_mips || base_array_layer >= max_layers) {
+        return VK_NULL_HANDLE;
+    }
+    if (mip_level_count == 0 || base_mip_level + mip_level_count > max_mips) {
+        mip_level_count = max_mips - base_mip_level;
+    }
+    if (array_layer_count == 0 || base_array_layer + array_layer_count > max_layers) {
+        array_layer_count = max_layers - base_array_layer;
+    }
+
+    VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D;
+    switch (_create_info.type) {
+        case TextureType::Texture2D:
+            view_type = VK_IMAGE_VIEW_TYPE_2D;
+            array_layer_count = 1;
+            break;
+        case TextureType::Texture3D:
+            view_type = VK_IMAGE_VIEW_TYPE_3D;
+            break;
+        case TextureType::Texture2DArray:
+            view_type = array_layer_count == 1 ? VK_IMAGE_VIEW_TYPE_2D
+                                               : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            break;
+        case TextureType::TextureCube:
+            if (array_layer_count == 1) {
+                view_type = VK_IMAGE_VIEW_TYPE_2D;
+            } else if (array_layer_count % 6 == 0 && base_array_layer % 6 == 0) {
+                view_type = VK_IMAGE_VIEW_TYPE_CUBE;
+            } else {
+                view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            }
+            break;
+        case TextureType::TextureCubeArray:
+            if (array_layer_count == 1) {
+                view_type = VK_IMAGE_VIEW_TYPE_2D;
+            } else if (array_layer_count % 6 == 0 && base_array_layer % 6 == 0) {
+                view_type = VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+            } else {
+                view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            }
+            break;
+        default:
+            view_type = VK_IMAGE_VIEW_TYPE_2D;
+            break;
+    }
+
+    VkImageViewCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    ci.image = _vk_image;
+    ci.viewType = view_type;
+    ci.format = _vk_format;
+    ci.subresourceRange.aspectMask = format_to_aspect_mask(_vk_format);
+    ci.subresourceRange.baseMipLevel = base_mip_level;
+    ci.subresourceRange.levelCount = mip_level_count;
+    ci.subresourceRange.baseArrayLayer = base_array_layer;
+    ci.subresourceRange.layerCount = array_layer_count;
+    ci.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+    ci.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+    ci.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+    ci.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+
+    VkImageView view = VK_NULL_HANDLE;
+    vkCreateImageView(device->get_device(), &ci, nullptr, &view);
+    return view;
+}
+
 void VulkanTexture::create_image_view() {
     auto device = _context->get_device();
 
@@ -173,21 +249,15 @@ VulkanTexture::VulkanTexture(std::shared_ptr<zr::RenderContext> context,
     : _context(context) {
     _create_info = create_info;
 
-    _extent.width  = create_info.width;
-    _extent.height = create_info.height;
-    _extent.depth  = create_info.depth;
+    const TextureResolution resolved = resolve_texture_resolution(create_info);
+    _extent.width  = resolved.width;
+    _extent.height = resolved.height;
+    _extent.depth  = resolved.depth;
     _vk_format     = color_format_to_vk(create_info.format);
     _img_type      = texture_type_to_vk_image_type(create_info.type);
     _vk_usage      = texture_flags_to_vk_usage(create_info.flags);
     _sample_count  = texture_sample_count_to_vk(create_info.samples);
-    _array_layer_count = create_info.layer_num;
-    bool cubemap_enabled = create_info.type == TextureType::TextureCube ||
-                          create_info.type == TextureType::TextureCubeArray;
-    if (cubemap_enabled) {
-        _extent.width = _extent.width / 4;
-        _extent.height = _extent.height / 3;
-        _array_layer_count = 6;
-    }
+    _array_layer_count = resolved.array_layers;
     create_image();
     create_image_view();
 }
@@ -198,15 +268,15 @@ VulkanTexture::VulkanTexture(std::shared_ptr<zr::RenderContext> context,
     : _context(context), _vk_image(existing_image), _owns_image(false) {
     _create_info = create_info;
 
-    _extent.width  = create_info.width;
-    _extent.height = create_info.height;
-    _extent.depth  = create_info.depth;
+    const TextureResolution resolved = resolve_texture_resolution(create_info);
+    _extent.width  = resolved.width;
+    _extent.height = resolved.height;
+    _extent.depth  = resolved.depth;
     _vk_format     = color_format_to_vk(create_info.format);
     _img_type      = texture_type_to_vk_image_type(create_info.type);
     _vk_usage      = texture_flags_to_vk_usage(create_info.flags);
     _sample_count  = texture_sample_count_to_vk(create_info.samples);
-    _array_layer_count = (create_info.type == TextureType::TextureCube ||
-                          create_info.type == TextureType::TextureCubeArray) ? 6 : 1;
+    _array_layer_count = resolved.array_layers;
 
     create_image_view();
 }
@@ -267,6 +337,9 @@ void VulkanTexture::set_layout(VkCommandBuffer cmd_buf,
             break;
         case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
             barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
             break;
         case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
             barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
@@ -532,6 +605,71 @@ void VulkanTexture::transition_image_layout(VkFormat fmt,
 } // namespace vulkan
 } // namespace rhi
 
+// --- VulkanTextureView ---
+
+namespace rhi {
+namespace vulkan {
+
+VulkanTextureView::VulkanTextureView(std::shared_ptr<zr::RenderContext> context,
+                                     const rhi::TextureViewCreateInfo& create_info)
+    : TextureView(create_info), _context(context) {
+    if (!_context || !_context->get_device()) {
+        return;
+    }
+    auto vk_tex = std::static_pointer_cast<VulkanTexture>(create_info.texture);
+    if (!vk_tex || vk_tex->get_image() == VK_NULL_HANDLE) {
+        return;
+    }
+
+    const uint32_t max_mips = std::max<uint32_t>(1, vk_tex->get_mip_num());
+    const uint32_t max_layers = std::max<uint32_t>(1, vk_tex->get_array_layer_count());
+    _base_mip_level = std::min(create_info.base_mip_level, max_mips - 1);
+    uint32_t mip_count = create_info.mip_level_count == 0
+        ? max_mips - _base_mip_level : create_info.mip_level_count;
+    _mip_level_count = std::max<uint32_t>(
+        1, std::min(mip_count, max_mips - _base_mip_level));
+    _base_array_layer = std::min(create_info.base_array_layer, max_layers - 1);
+    uint32_t layer_count = create_info.array_layer_count == 0
+        ? max_layers - _base_array_layer : create_info.array_layer_count;
+    _array_layer_count = std::max<uint32_t>(
+        1, std::min(layer_count, max_layers - _base_array_layer));
+
+    _extent = vk_tex->get_extent();
+    _extent.depth = std::max<uint32_t>(1, _extent.depth >> _base_mip_level);
+
+    const bool full_range = _base_mip_level == 0 &&
+                            _mip_level_count == max_mips &&
+                            _base_array_layer == 0 &&
+                            _array_layer_count == max_layers;
+    if (full_range) {
+        // Reuse the texture's default view without claiming ownership.
+        _vk_image_view = vk_tex->get_image_view();
+        _owns_view = false;
+        return;
+    }
+
+    _vk_image_view = vk_tex->create_image_view_range(
+        _base_mip_level, _mip_level_count, _base_array_layer, _array_layer_count);
+    _owns_view = true;
+}
+
+VulkanTextureView::~VulkanTextureView() {
+    if (!_owns_view || _vk_image_view == VK_NULL_HANDLE ||
+        !_context || !_context->get_device()) {
+        _vk_image_view = VK_NULL_HANDLE;
+        return;
+    }
+    const VkDevice vk_device = _context->get_device()->get_device();
+    const VkImageView view = _vk_image_view;
+    _vk_image_view = VK_NULL_HANDLE;
+    _context->defer_release([vk_device, view]() {
+        vkDestroyImageView(vk_device, view, nullptr);
+    });
+}
+
+} // namespace vulkan
+} // namespace rhi
+
 // --- VulkanSampleState ---
 
 namespace rhi {
@@ -558,10 +696,26 @@ VkSamplerAddressMode VulkanSampleState::address_mode_to_vk(SamplerAddressMode mo
 }
 
 VkCompareOp VulkanSampleState::compare_function_to_vk(SamplerCompareFunction scf) {
-    switch (scf) {
-        case SamplerCompareFunction::SCF_NEVER: return VK_COMPARE_OP_NEVER;
-        case SamplerCompareFunction::SCF_LESS:  return VK_COMPARE_OP_LESS;
-        default:                                return VK_COMPARE_OP_NEVER;
+    switch (sampler_compare_function_to_compare_op(scf)) {
+        case CompareOp::CO_NEVER:            return VK_COMPARE_OP_NEVER;
+        case CompareOp::CO_LESS:             return VK_COMPARE_OP_LESS;
+        case CompareOp::CO_EQUAL:            return VK_COMPARE_OP_EQUAL;
+        case CompareOp::CO_LESS_OR_EQUAL:    return VK_COMPARE_OP_LESS_OR_EQUAL;
+        case CompareOp::CO_GREATER:          return VK_COMPARE_OP_GREATER;
+        case CompareOp::CO_NOT_EQUAL:        return VK_COMPARE_OP_NOT_EQUAL;
+        case CompareOp::CO_GREATER_OR_EQUAL: return VK_COMPARE_OP_GREATER_OR_EQUAL;
+        case CompareOp::CO_ALWAYS:           return VK_COMPARE_OP_ALWAYS;
+        default:                             return VK_COMPARE_OP_NEVER;
+    }
+}
+
+static VkBorderColor sampler_border_color_to_vk(SamplerBorderColor border) {
+    switch (border) {
+        case SBC_FLOAT_TRANSPARENT_BLACK: return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+        case SBC_INT_OPAQUE_WHITE:        return VK_BORDER_COLOR_INT_OPAQUE_WHITE;
+        case SBC_FLOAT_OPAQUE_WHITE:      return VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+        case SBC_FLOAT_OPAQUE_BLACK:      return VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+        default:                          return VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
     }
 }
 
@@ -586,12 +740,13 @@ VulkanSampleState::VulkanSampleState(std::shared_ptr<zr::RenderContext> context,
     ci.mipLodBias = create_info.mip_bias;
     ci.anisotropyEnable = anisotropy ? VK_TRUE : VK_FALSE;
     ci.maxAnisotropy = anisotropy ? static_cast<float>(create_info.max_anisotropy) : 1.0f;
-    ci.compareEnable = (create_info.scf != SamplerCompareFunction::SCF_NEVER) ? VK_TRUE : VK_FALSE;
+    const bool compare_enable = sampler_compare_enable(create_info.scf);
+    ci.compareEnable = compare_enable ? VK_TRUE : VK_FALSE;
     ci.compareOp = compare_function_to_vk(create_info.scf);
     ci.minLod = create_info.min_mip_level;
     ci.maxLod = create_info.max_mip_level;
-    ci.borderColor = (create_info.border_color == 0) ? VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK
-                                                      : VK_BORDER_COLOR_INT_OPAQUE_WHITE;
+    ci.borderColor = sampler_border_color_to_vk(
+        resolve_sampler_border_color(create_info.border_color, compare_enable));
     ci.unnormalizedCoordinates = VK_FALSE;
 
     ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;

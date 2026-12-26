@@ -339,6 +339,11 @@ def _merge_binding(bindings: list, binding: dict) -> None:
                 raise ValueError(
                     f"conflicting descriptor types for binding "
                     f"{binding['binding']}")
+            if existing["name"] != binding["name"]:
+                raise ValueError(
+                    f"conflicting binding names for binding "
+                    f"{binding['binding']}: {existing['name']} vs "
+                    f"{binding['name']}")
             existing["stage_flags"] |= binding["stage_flags"]
             existing["descriptor_count"] = max(
                 existing["descriptor_count"], binding["descriptor_count"])
@@ -386,7 +391,10 @@ def extract_bindings(source: str, stage_flag: int, macros: dict) -> list:
                 continue
             type_name, name, array_size = member.groups()
             if type_name in ("sampler2D", "samplerCube", "sampler3D",
-                             "sampler2DArray"):
+                             "sampler2DArray", "samplerCubeArray",
+                             "sampler2DShadow", "samplerCubeShadow",
+                             "sampler2DArrayShadow",
+                             "samplerCubeArrayShadow"):
                 desc_type = DESC_TYPE_SAMPLER
             else:
                 # Plain uniform variables cannot be bound in a descriptor set

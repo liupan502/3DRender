@@ -2,6 +2,7 @@
 // Created by zhida.ji1 on 2022/8/8.
 //
 #include <string.h>
+#include <cstring>
 #include <scenegraph/components/mesh.h>
 
 using namespace zr::sg;
@@ -72,6 +73,76 @@ VertexAttribute::VertexAttribute(uint32_t stride, uint32_t offset, rhi::VertexAt
         default:
             this->location = 0;
     }
+}
+
+namespace {
+
+const VertexAttribute* find_position_attribute(
+        const std::vector<std::vector<VertexAttribute>>& attrs,
+        size_t buffer_index) {
+    if (buffer_index >= attrs.size()) {
+        return nullptr;
+    }
+    for (const auto& attr : attrs[buffer_index]) {
+        if (attr.type == rhi::VertexAttribute::Position) {
+            return &attr;
+        }
+    }
+    return nullptr;
+}
+
+bool compute_static_mesh_bounds(const StaticMesh& mesh, BoundingBox& out) {
+    out = BoundingBox{};
+    const auto attrs = mesh.get_vtx_attrs();
+    const auto& buffers = mesh.get_vtx_mesh_buffers();
+    for (size_t i = 0; i < buffers.size() && i < attrs.size(); ++i) {
+        const auto& buffer = buffers[i];
+        if (!buffer.ptr || buffer.len == 0) {
+            continue;
+        }
+        const VertexAttribute* position = find_position_attribute(attrs, i);
+        if (!position || position->stride == 0 ||
+            position->offset + sizeof(float) * 3 > buffer.len) {
+            continue;
+        }
+        const uint32_t stride = position->stride;
+        for (uint32_t offset = position->offset;
+             offset + static_cast<uint32_t>(sizeof(float) * 3) <= buffer.len;
+             offset += stride) {
+            float values[3] = {0.0f, 0.0f, 0.0f};
+            std::memcpy(values, buffer.ptr + offset, sizeof(values));
+            out.include(glm::vec3(values[0], values[1], values[2]));
+        }
+    }
+    return out.valid;
+}
+
+}  // namespace
+
+bool StaticMesh::compute_local_bounds() {
+    BoundingBox bounds;
+    const bool valid = compute_static_mesh_bounds(*this, bounds);
+    set_local_bounds(bounds);
+    return valid;
+}
+
+bool DynamicMesh::compute_local_bounds() {
+    BoundingBox bounds;
+    const auto attrs = get_vtx_attrs();
+    const VertexAttribute* position = find_position_attribute(attrs, 0);
+    if (position && !_vertices.empty()) {
+        for (const auto& vertex : _vertices) {
+            if (vertex.get_size() <
+                position->offset + static_cast<uint32_t>(sizeof(float) * 3)) {
+                continue;
+            }
+            float values[3] = {0.0f, 0.0f, 0.0f};
+            std::memcpy(values, vertex.get_data() + position->offset, sizeof(values));
+            bounds.include(glm::vec3(values[0], values[1], values[2]));
+        }
+    }
+    set_local_bounds(bounds);
+    return bounds.valid;
 }
 
 bool VertexAttribute::operator<(const VertexAttribute &other) const {

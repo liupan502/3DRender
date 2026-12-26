@@ -111,6 +111,7 @@ void ObjLoader::create_mesh(const tinyobj::ObjReader &reader, const tinyobj::sha
         triangles.emplace_back(sg::DynamicMesh::Triangle{sub_indices[0], sub_indices[1], sub_indices[2]});
     }
 
+    mesh->compute_local_bounds();
 }
 
 void ObjLoader::create_material(const tinyobj::ObjReader &reader, const tinyobj::shape_t &shape,

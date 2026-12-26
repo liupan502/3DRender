@@ -155,9 +155,15 @@ void Material::add_custom_param(const MaterialParam& param) {
 void Material::set_custom_texture(const std::string& name, uint32_t binding,
                                   std::shared_ptr<Texture> texture,
                                   const std::string& path) {
-    if (binding < 21 || binding > 31) {
+    if (binding < core::kCustomMaterialTextureBindingMin ||
+        binding > core::kCustomMaterialTextureBindingMax) {
         std::cerr << "custom material texture binding out of range [21, 31]: "
                   << binding << std::endl;
+        return;
+    }
+    if (core::is_engine_reserved_material_binding(binding)) {
+        std::cerr << "custom material texture binding " << binding
+                  << " is reserved by the engine" << std::endl;
         return;
     }
     _shader_desc.builtin = false;
@@ -356,6 +362,7 @@ Material::Material(Node *node) : Component(node)
     memset(&_frag_uniform_buf_obj, 0, sizeof(_frag_uniform_buf_obj));
     _frag_uniform_buf_obj.jitter_info.x = 1.0f;
     _frag_uniform_buf_obj.base_color_factor = glm::vec4(1.0f);
+    _frag_uniform_buf_obj.shadow_params = glm::vec4(1.0f, 0.5f, 0.0f, 1.0f);
 
     // Every material is a custom material. When the user does not provide a
     // shader, the engine's built-in default shader is used.
@@ -474,6 +481,50 @@ void Material::set_depth_enabled(bool enabled)
     bump_version();
 }
 
+bool Material::get_cast_shadow_enabled() const
+{
+    return _frag_uniform_buf_obj.shadow_params.w > 0.5f;
+}
+
+void Material::set_cast_shadow_enabled(bool enabled)
+{
+    _frag_uniform_buf_obj.shadow_params.w = enabled ? 1.0f : 0.0f;
+    bump_version();
+}
+
+bool Material::get_receive_shadow_enabled() const
+{
+    return _frag_uniform_buf_obj.shadow_params.x > 0.5f;
+}
+
+void Material::set_receive_shadow_enabled(bool enabled)
+{
+    _frag_uniform_buf_obj.shadow_params.x = enabled ? 1.0f : 0.0f;
+    bump_version();
+}
+
+bool Material::get_alpha_mask_enabled() const
+{
+    return _frag_uniform_buf_obj.shadow_params.z > 0.5f;
+}
+
+void Material::set_alpha_mask_enabled(bool enabled)
+{
+    _frag_uniform_buf_obj.shadow_params.z = enabled ? 1.0f : 0.0f;
+    bump_version();
+}
+
+float Material::get_alpha_cutoff() const
+{
+    return _frag_uniform_buf_obj.shadow_params.y;
+}
+
+void Material::set_alpha_cutoff(float cutoff)
+{
+    _frag_uniform_buf_obj.shadow_params.y = cutoff;
+    bump_version();
+}
+
 bool Material::save(const std::string &path)
 {
     Json::Value mat = tojson();
@@ -496,6 +547,10 @@ Json::Value Material::tojson()
     mat["pbrParams"] = pbr;
     mat["isTransparent"] = get_transparent_enabled();
     mat["isEnvironmentEnabled"] = get_environment_enabled();
+    mat["castShadow"] = get_cast_shadow_enabled();
+    mat["receiveShadow"] = get_receive_shadow_enabled();
+    mat["alphaMask"] = get_alpha_mask_enabled();
+    mat["alphaCutoff"] = get_alpha_cutoff();
     auto emissive_color = get_emissive_color();
     Json::Value color(Json::arrayValue); // 创建一个空的 JSON 对象
     color.append(emissive_color.x);
@@ -632,7 +687,8 @@ void Material::loadjson(Json::Value &json_mat,
         for (const auto& json_texture : json_textures)
         {
             std::string name = json_texture.get("name", "").asString();
-            uint32_t binding = json_texture.get("binding", 21).asUInt();
+            uint32_t binding = json_texture.get(
+                "binding", core::kDefaultCustomMaterialTextureBinding).asUInt();
             std::string path = json_texture.get("path", "").asString();
             std::shared_ptr<Texture> texture;
             if (!path.empty())
@@ -673,6 +729,26 @@ void Material::loadjson(Json::Value &json_mat,
     else
     {
         set_environment_enabled(false);
+    }
+    auto json_cast_shadow = json_mat.get("castShadow", Json::Value::null);
+    if (json_cast_shadow != Json::Value::null)
+    {
+        set_cast_shadow_enabled(json_cast_shadow.asBool());
+    }
+    auto json_receive_shadow = json_mat.get("receiveShadow", Json::Value::null);
+    if (json_receive_shadow != Json::Value::null)
+    {
+        set_receive_shadow_enabled(json_receive_shadow.asBool());
+    }
+    auto json_alpha_mask = json_mat.get("alphaMask", Json::Value::null);
+    if (json_alpha_mask != Json::Value::null)
+    {
+        set_alpha_mask_enabled(json_alpha_mask.asBool());
+    }
+    auto json_alpha_cutoff = json_mat.get("alphaCutoff", Json::Value::null);
+    if (json_alpha_cutoff != Json::Value::null)
+    {
+        set_alpha_cutoff(json_alpha_cutoff.asFloat());
     }
     auto json_emissive_color = json_mat.get("emissiveColor", Json::Value::null);
     if (json_emissive_color != Json::Value::null)

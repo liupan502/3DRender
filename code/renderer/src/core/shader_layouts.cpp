@@ -89,6 +89,28 @@ EngineShaderLayout sky_view() {
     });
 }
 
+EngineShaderLayout shadow(bool skinning) {
+    std::vector<DescriptorBindingDesc> bindings = {
+        binding_desc(kShadowUbo, 0, rhi::DescriptorType::DT_UNIFORM_BUFFER,
+                     static_cast<rhi::ShaderStageType>(
+                         static_cast<uint8_t>(rhi::ShaderStageType::SST_VERTEX) |
+                         static_cast<uint8_t>(rhi::ShaderStageType::SST_FRAGMENT))),
+        binding_desc(kShadowTexture, 1, rhi::DescriptorType::DT_SAMPLER_2D),
+    };
+    if (skinning) {
+        bindings.push_back(binding_desc(
+            kShadowMatrixPalettes, 2, rhi::DescriptorType::DT_UNIFORM_BUFFER,
+            rhi::ShaderStageType::SST_VERTEX));
+    }
+    return make_layout(std::move(bindings));
+}
+
+EngineShaderLayout shadow_debug() {
+    return make_layout({
+        binding_desc(kShadowDebugAtlas, 0, rhi::DescriptorType::DT_SAMPLER_2D),
+    });
+}
+
 std::vector<PipelineVertexBinding> quad_vertex_bindings() {
     PipelineVertexBinding binding;
     binding.binding = 0;

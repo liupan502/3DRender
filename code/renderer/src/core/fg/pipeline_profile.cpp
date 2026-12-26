@@ -5,6 +5,8 @@
 #include <core/renderers/color_grading.h>
 #include <core/renderers/light_renderer.h>
 #include <core/renderers/quad_renderer.h>
+#include <core/renderers/shadow_renderer.h>
+#include <core/renderers/shadow_debug_renderer.h>
 
 #include <glm/vec4.hpp>
 
@@ -14,7 +16,21 @@ namespace {
 
 class DefaultPipelineProfile : public RenderPipelineProfile {
 public:
-    explicit DefaultPipelineProfile(PipelineProfileConfig config) : _config(std::move(config)) {}
+    explicit DefaultPipelineProfile(PipelineProfileConfig config)
+        : _config(std::move(config)) {
+        _config.shadow_map_size =
+            normalize_shadow_map_resolution(_config.shadow_map_size);
+        _config.spot_shadow_map_size =
+            normalize_shadow_map_resolution(_config.spot_shadow_map_size);
+        _config.point_shadow_map_size =
+            normalize_shadow_map_resolution(_config.point_shadow_map_size);
+        _config.shadow_max_cascades =
+            normalize_shadow_max_cascades(_config.shadow_max_cascades);
+        _config.shadow_debug_mode =
+            normalize_shadow_debug_mode(_config.shadow_debug_mode);
+        _config.shadow_quality =
+            normalize_shadow_quality(_config.shadow_quality);
+    }
 
     const std::string& name() const override {
         return _name;
@@ -23,7 +39,49 @@ public:
     std::vector<PassModuleDescriptor> build_passes(
             const PipelineProfileBuildContext& ctx) const override {
         std::vector<PassModuleDescriptor> passes;
-        passes.push_back({"main_pass", false, std::make_shared<LightRenderer>()});
+        // One pass per cascade layer; each writes its own layer of a fixed
+        // 4-layer Texture2DArray shadow map.
+        for (uint32_t cascade = 0; cascade < kMaxShadowCascades; ++cascade) {
+            auto shadow_renderer = std::make_shared<ShadowRenderer>();
+            shadow_renderer->set_shadow_type(ShadowLightType::Directional);
+            shadow_renderer->set_shadow_map_size(_config.shadow_map_size);
+            shadow_renderer->set_cascade_index(cascade);
+            passes.push_back({
+                "shadow_pass_" + std::to_string(cascade), false, shadow_renderer
+            });
+        }
+        // Fixed-capacity spot shadow array (one pass per slot/layer).
+        for (uint32_t slot = 0; slot < kMaxShadowedSpotLights; ++slot) {
+            auto shadow_renderer = std::make_shared<ShadowRenderer>();
+            shadow_renderer->set_shadow_type(ShadowLightType::Spot);
+            shadow_renderer->set_shadow_map_size(_config.spot_shadow_map_size);
+            shadow_renderer->set_spot_slot(slot);
+            passes.push_back({
+                "shadow_spot_pass_" + std::to_string(slot), false,
+                shadow_renderer
+            });
+        }
+        // Fixed-capacity point cube array (six face passes per cube slot).
+        if (_config.enable_point_shadows) {
+            for (uint32_t cube = 0; cube < kMaxShadowedPointLights; ++cube) {
+                for (uint32_t face = 0; face < kPointShadowFaceCount; ++face) {
+                    auto shadow_renderer = std::make_shared<ShadowRenderer>();
+                    shadow_renderer->set_shadow_type(ShadowLightType::Point);
+                    shadow_renderer->set_shadow_map_size(
+                        _config.point_shadow_map_size);
+                    shadow_renderer->set_point_slot(cube, face);
+                    passes.push_back({
+                        "shadow_point_pass_" + std::to_string(cube) + "_" +
+                            std::to_string(face),
+                        false, shadow_renderer
+                    });
+                }
+            }
+        }
+        auto main_renderer = std::make_shared<LightRenderer>();
+        main_renderer->set_spot_shadow_inputs(true);
+        main_renderer->set_point_shadow_inputs(_config.enable_point_shadows);
+        passes.push_back({"main_pass", false, main_renderer});
 
         const uint32_t levels = _config.bloom_downsample_levels;
         const uint32_t width = ctx.swapchain_info.width / 2;
@@ -72,9 +130,17 @@ public:
             passes.push_back({"color_grading_pass", false, renderer});
         }
 
+        std::string scene_output = _config.enable_color_grading
+            ? grading_output : bloom_output;
+        if (_config.shadow_debug_mode == ShadowDebugMode::AtlasPreview) {
+            passes.push_back({
+                "shadow_debug_pass", false, std::make_shared<ShadowDebugRenderer>()
+            });
+            scene_output = ShadowDebugRenderer::kShadowDebugColorResource;
+        }
+
         auto output = std::make_shared<QuadRenderer>();
-        output->configure_output_pass(
-            _config.enable_color_grading ? grading_output : bloom_output);
+        output->configure_output_pass(scene_output);
         passes.push_back({"output_pass", true, output});
 
         return passes;

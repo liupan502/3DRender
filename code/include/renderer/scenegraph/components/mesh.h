@@ -9,6 +9,9 @@
 #include <scenegraph/component.h>
 
 #include <rhi/rhi_resource.h>
+#include <scenegraph/bounding_box.h>
+#include <glm/glm.hpp>
+#include <cstring>
 
 namespace zr {
 
@@ -42,10 +45,19 @@ namespace zr {
             inline void set_vtx_attrs(const std::vector<std::vector<VertexAttribute>>& vtx_attrs) { _vtx_attrs = vtx_attrs; bump_version(); }
             inline const std::vector<std::vector<VertexAttribute>>& get_vtx_attrs() const { return _vtx_attrs; }
 
+            virtual bool compute_local_bounds() { return false; }
+            inline bool has_local_bounds() const { return _local_bounds.valid; }
+            inline const BoundingBox& get_local_bounds() const { return _local_bounds; }
+            inline void set_local_bounds(const BoundingBox& bounds) {
+                _local_bounds = bounds;
+                bump_version();
+            }
+
         protected:
             uint32_t _indice_count{0};
             rhi::IndexFormat _index_format{rhi::IndexFormat::UINT16};
             std::vector<std::vector<VertexAttribute>> _vtx_attrs;
+            BoundingBox _local_bounds;
         };
 
         class StaticMesh : public Mesh {
@@ -61,6 +73,7 @@ namespace zr {
             inline void set_indice_mesh_buffer(MeshBuffer indice_mesh_buffer) { _indice_mesh_buffer = indice_mesh_buffer; bump_version(); }
             inline const std::vector<MeshBuffer>& get_vtx_mesh_buffers() const { return _vtx_mesh_buffers; }
             inline const MeshBuffer& get_indice_mesh_buffer() const { return _indice_mesh_buffer; }
+            bool compute_local_bounds() override;
 
         private:
             std::vector<MeshBuffer> _vtx_mesh_buffers;
@@ -103,6 +116,7 @@ namespace zr {
             inline uint32_t get_tri_size() const { return _tri_size; }
             inline bool is_dirty() const { return _is_dirty; }
             inline void mark_uploaded() { _is_dirty = false; _has_uploaded = true; bump_version(); }
+            bool compute_local_bounds() override;
 
         protected:
             uint16_t _tri_size;

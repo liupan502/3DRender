@@ -5,6 +5,8 @@
 #include <core/buffer.h>
 #include <core/descriptor.h>
 #include <core/render_cache.h>
+#include <core/renderers/shadow_renderer.h>
+#include <core/shader_layouts.h>
 #include <scenegraph/components/material.h>
 #include <scenegraph/components/mesh.h>
 #include <scenegraph/components/skin.h>
@@ -33,6 +35,22 @@ LightRenderer::LightRenderer() {
 void LightRenderer::declare_pass(FgRenderPass& main_pass, const PassDeclareContext& ctx) {
     const rhi::SampleCount samples = ctx.sample_count;
     const rhi::SwapchainInfo swapchain_info = ctx.swapchain_info;
+    for (uint32_t cascade = 0; cascade < kMaxShadowCascades; ++cascade) {
+        main_pass.add_texture_sample(ShadowRenderer::cascade_resource_name(cascade));
+    }
+    if (_declare_spot_shadow_inputs) {
+        for (uint32_t slot = 0; slot < kMaxShadowedSpotLights; ++slot) {
+            main_pass.add_texture_sample(ShadowRenderer::spot_resource_name(slot));
+        }
+    }
+    if (_declare_point_shadow_inputs) {
+        for (uint32_t cube = 0; cube < kMaxShadowedPointLights; ++cube) {
+            for (uint32_t face = 0; face < kPointShadowFaceCount; ++face) {
+                main_pass.add_texture_sample(
+                    ShadowRenderer::point_face_resource_name(cube, face));
+            }
+        }
+    }
 
     rhi::AttachmentInfo color_output_info{};
     color_output_info.fmt = rhi::ColorFormat::R8G8B8A8_SRGB;
@@ -194,6 +212,11 @@ void LightRenderer::try_update_light_data(const RenderWorld& world,
     if (pbr_params_buf) {
         desc_set->update_desc_set_buffer_named("pbr_pixel_params", {pbr_params_buf});
     }
+    auto shadow_globals_buf = registry.get_shadow_globals_buffer();
+    if (shadow_globals_buf) {
+        desc_set->update_desc_set_buffer_named(
+            shader_layouts::kShadowGlobals, {shadow_globals_buf});
+    }
 }
 
 void LightRenderer::prepare(const RenderFrameContext& ctx, FgRenderPass& renderpass, const PassResources& res) {
@@ -201,6 +224,31 @@ void LightRenderer::prepare(const RenderFrameContext& ctx, FgRenderPass& renderp
     (void)res;
     if (ctx.rhi) {
         try_init_uniform_buffers(*ctx.rhi);
+        if (!_shadow_sampler) {
+            rhi::SampleStateCreateInfo sampler_ci{};
+            sampler_ci.min_filter_type = rhi::SamplerFilterType::SF_LINEAR;
+            sampler_ci.mag_filter_type = rhi::SamplerFilterType::SF_LINEAR;
+            sampler_ci.address_u = rhi::SamplerAddressMode::SAM_CLAMP_BORDER;
+            sampler_ci.address_v = rhi::SamplerAddressMode::SAM_CLAMP_BORDER;
+            sampler_ci.address_w = rhi::SamplerAddressMode::SAM_CLAMP_BORDER;
+            sampler_ci.border_color = rhi::SamplerBorderColor::SBC_FLOAT_OPAQUE_WHITE;
+            sampler_ci.scf = rhi::SamplerCompareFunction::SCF_LESS_OR_EQUAL;
+            _shadow_sampler = ctx.rhi->create_sample_state(sampler_ci);
+        }
+        if (!_shadow_raw_sampler) {
+            // Non-comparison sampler used by PCSS blocker search to read raw
+            // depth values from the same D32 shadow textures. Nearest
+            // filtering avoids depth-format linear filter feature requirements
+            // and keeps blocker classification deterministic.
+            rhi::SampleStateCreateInfo raw_ci{};
+            raw_ci.min_filter_type = rhi::SamplerFilterType::SF_NEAREST;
+            raw_ci.mag_filter_type = rhi::SamplerFilterType::SF_NEAREST;
+            raw_ci.address_u = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            raw_ci.address_v = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            raw_ci.address_w = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            raw_ci.scf = rhi::SamplerCompareFunction::SCF_NEVER;
+            _shadow_raw_sampler = ctx.rhi->create_sample_state(raw_ci);
+        }
     }
 }
 
@@ -305,6 +353,29 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
             ? &res.render_target->get_create_info()
             : nullptr;
 
+    // Shadow layers share one underlying array/cube-array image; binding the
+    // texture uses its full default view required by the shadow samplers.
+    auto find_shadow_input = [&](const std::string& resource_name) -> rhi::TextureRef {
+        const auto& inputs = renderpass.get_inputs();
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            if (inputs[i] != resource_name) {
+                continue;
+            }
+            if (i < res.input_textures.size()) {
+                return res.input_textures[i];
+            }
+            return nullptr;
+        }
+        return nullptr;
+    };
+    rhi::TextureRef shadow_texture =
+        find_shadow_input(ShadowRenderer::cascade_resource_name(0));
+    rhi::TextureRef spot_shadow_texture =
+        find_shadow_input(ShadowRenderer::spot_resource_name(0));
+    rhi::TextureRef point_shadow_texture = _declare_point_shadow_inputs
+        ? find_shadow_input(ShadowRenderer::point_face_resource_name(0, 0))
+        : nullptr;
+
     auto render_mesh = [&](std::shared_ptr<Pipeline> pipeline, const DrawItem& item,
                            uint16_t instance_count,
                            std::shared_ptr<core::DescriptorSet> desc_set) {
@@ -405,6 +476,35 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                     desc_set->update_desc_set_texture_named(
                         "tex_sampler", texture.sampler, texture.texture);
                 }
+            }
+            if (_shadow_sampler && shadow_texture) {
+                desc_set->update_desc_set_texture_named(
+                    shader_layouts::kShadowMap, _shadow_sampler, shadow_texture);
+            }
+            if (_shadow_raw_sampler && shadow_texture) {
+                desc_set->update_desc_set_texture_named(
+                    shader_layouts::kShadowMapRaw, _shadow_raw_sampler,
+                    shadow_texture);
+            }
+            if (_shadow_sampler && spot_shadow_texture) {
+                desc_set->update_desc_set_texture_named(
+                    shader_layouts::kSpotShadowMap, _shadow_sampler,
+                    spot_shadow_texture);
+            }
+            if (_shadow_raw_sampler && spot_shadow_texture) {
+                desc_set->update_desc_set_texture_named(
+                    shader_layouts::kSpotShadowMapRaw, _shadow_raw_sampler,
+                    spot_shadow_texture);
+            }
+            if (_shadow_sampler && point_shadow_texture) {
+                desc_set->update_desc_set_texture_named(
+                    shader_layouts::kPointShadowMap, _shadow_sampler,
+                    point_shadow_texture);
+            }
+            if (_shadow_raw_sampler && point_shadow_texture) {
+                desc_set->update_desc_set_texture_named(
+                    shader_layouts::kPointShadowMapRaw, _shadow_raw_sampler,
+                    point_shadow_texture);
             }
 
             auto fragment_uniform_buf =

@@ -123,6 +123,7 @@ void GeometryNode::add_rect(const glm::mat4& transform_mat, float width, float h
 //            (uint16_t)(2 + vtx_offset), (uint16_t)(1 + vtx_offset), (uint16_t)(0 + vtx_offset)});
 //    triangles.emplace_back(DynamicMesh::Triangle{
 //            (uint16_t)(3 + vtx_offset), (uint16_t)(2 + vtx_offset), (uint16_t)(0 + vtx_offset)});
+    mesh->compute_local_bounds();
 }
 
 void GeometryNode::add_rect(const glm::mat4& transform_mat, float width, float height, const glm::vec4& color) {
@@ -166,6 +167,7 @@ void GeometryNode::add_rect(const glm::mat4& transform_mat, float width, float h
                                (uint16_t)(0 + vtx_offset), (uint16_t)(1 + vtx_offset), (uint16_t)(2 + vtx_offset) });
     triangles.emplace_back(DynamicMesh::Triangle{
                                (uint16_t)(0 + vtx_offset), (uint16_t)(2 + vtx_offset), (uint16_t)(3 + vtx_offset) });
+    mesh->compute_local_bounds();
 }
 
 void GeometryNode::add_line_path(const glm::mat4& transform_mat, const std::vector<float> line_path_data,
@@ -309,6 +311,7 @@ void GeometryNode::add_line_path(const glm::mat4& transform_mat, const std::vect
         triangles.emplace_back(DynamicMesh::Triangle{(uint16_t)(base + 2), (uint16_t)(base + 1), (uint16_t)(base + 0)});
         triangles.emplace_back(DynamicMesh::Triangle{(uint16_t)(base + 2), (uint16_t)(base + 3), (uint16_t)(base + 1)});
     }
+    mesh->compute_local_bounds();
 }
 
 void GeometryNode::add_line_path(const glm::mat4& transform_mat,
@@ -440,4 +443,5 @@ void GeometryNode::add_line_path(const glm::mat4& transform_mat,
         triangles.emplace_back(DynamicMesh::Triangle{ (uint16_t)(base + 2), (uint16_t)(base + 1), (uint16_t)(base + 0) });
         triangles.emplace_back(DynamicMesh::Triangle{ (uint16_t)(base + 2), (uint16_t)(base + 3), (uint16_t)(base + 1) });
     }
+    mesh->compute_local_bounds();
 }

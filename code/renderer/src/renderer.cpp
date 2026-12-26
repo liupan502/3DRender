@@ -15,6 +15,7 @@
 #include <rhi/rhi_resource.h>
 #include <scenegraph/components/camera.h>
 #include <scenegraph/scene.h>
+#include <utils/log.h>
 
 #include <glm/vec2.hpp>
 
@@ -38,6 +39,7 @@ struct Renderer::Impl {
     core::RenderWorld render_world;
 
     core::CameraInfo camera_info;
+    core::PipelineProfileConfig profile_config;
     uint32_t sample_count{1};
     uint32_t graph_width{0};
     uint32_t graph_height{0};
@@ -130,11 +132,43 @@ bool Renderer::init(const platform::PlatformContext& context,
         std::make_unique<platform::VirtualFileSystem::Scope>(_impl->vfs);
     _impl->asset_manager = std::make_unique<core::AssetManager>(_impl->vfs);
 
-    _impl->profile = core::create_pipeline_profile(config.profile, core::PipelineProfileConfig{});
-    if (!_impl->profile) {
-        shutdown();
-        return false;
+    _impl->profile_config = core::PipelineProfileConfig{};
+    const uint32_t shadow_map_size =
+        core::normalize_shadow_map_resolution(config.shadow_map_size);
+    const uint32_t spot_shadow_map_size =
+        core::normalize_shadow_map_resolution(config.spot_shadow_map_size);
+    const uint32_t point_shadow_map_size =
+        core::normalize_shadow_map_resolution(config.point_shadow_map_size);
+    if (shadow_map_size != config.shadow_map_size ||
+        spot_shadow_map_size != config.spot_shadow_map_size ||
+        point_shadow_map_size != config.point_shadow_map_size) {
+        LOGW("shadow map resolution exceeds %u; clamping",
+             core::kMaxShadowMapResolution);
     }
+    const uint32_t shadow_max_cascades =
+        core::normalize_shadow_max_cascades(config.shadow_max_cascades);
+    const core::ShadowDebugMode shadow_debug_mode =
+        core::normalize_shadow_debug_mode(config.shadow_debug_mode);
+    if (shadow_debug_mode != config.shadow_debug_mode) {
+        LOGW("invalid shadow debug mode; falling back to Off");
+    }
+    core::ShadowQuality shadow_quality =
+        core::normalize_shadow_quality(config.shadow_quality);
+    if (shadow_quality != config.shadow_quality) {
+        LOGW("invalid shadow quality preset; falling back to PCF");
+    }
+    _impl->profile_config.shadow_map_size = shadow_map_size;
+    _impl->profile_config.spot_shadow_map_size = spot_shadow_map_size;
+    _impl->profile_config.point_shadow_map_size = point_shadow_map_size;
+    _impl->profile_config.shadow_max_cascades = shadow_max_cascades;
+    _impl->profile_config.shadow_debug_mode = shadow_debug_mode;
+    _impl->profile_config.shadow_quality = shadow_quality;
+    _impl->extractor.set_shadow_map_size(shadow_map_size);
+    _impl->extractor.set_spot_shadow_map_size(spot_shadow_map_size);
+    _impl->extractor.set_point_shadow_map_size(point_shadow_map_size);
+    _impl->extractor.set_shadow_max_cascades(shadow_max_cascades);
+    _impl->extractor.set_shadow_debug_mode(shadow_debug_mode);
+    _impl->extractor.set_shadow_quality(shadow_quality);
 
     _impl->rhi = rhi::create_rhi();
     if (!_impl->rhi) {
@@ -143,6 +177,22 @@ bool Renderer::init(const platform::PlatformContext& context,
     }
     _impl->rhi->set_pipeline_cache_path(config.pipeline_cache_path);
     _impl->rhi->init(_impl->platform_context);
+
+    const bool point_shadows_supported =
+        _impl->rhi->supports_image_cube_array();
+    if (!point_shadows_supported) {
+        LOGW("imageCubeArray unsupported; point light shadow passes and "
+             "sampling disabled (material shaders still declare cube-array "
+             "samplers; see docs/shadow-system.md)");
+    }
+    _impl->profile_config.enable_point_shadows = point_shadows_supported;
+    _impl->extractor.set_point_shadows_enabled(point_shadows_supported);
+    _impl->profile = core::create_pipeline_profile(config.profile, _impl->profile_config);
+    if (!_impl->profile) {
+        shutdown();
+        return false;
+    }
+
     _impl->pipeline_cache = std::make_unique<core::PipelineCache>(
         _impl->rhi.get(), _impl->vfs.get());
     _impl->registry = std::make_unique<core::RenderResourceRegistry>(*_impl->rhi);

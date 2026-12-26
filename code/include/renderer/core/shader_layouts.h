@@ -25,6 +25,10 @@ EngineShaderLayout color_grading();
 EngineShaderLayout taa();
 EngineShaderLayout sky_transmittance();
 EngineShaderLayout sky_view();
+/// Shadow caster pass layout. Skinned variants additionally bind the joint
+/// palette UBO at binding 2 (matching material.vert/skinning.vert).
+EngineShaderLayout shadow(bool skinning = false);
+EngineShaderLayout shadow_debug();
 
 std::vector<PipelineVertexBinding> quad_vertex_bindings();
 std::vector<PipelineVertexAttribute> quad_vertex_attributes();
@@ -42,6 +46,17 @@ inline constexpr const char* kTaaInfo = "taa_info";
 inline constexpr const char* kTaaVelocity = "velocity_sampler";
 inline constexpr const char* kSkyRenderInfo = "sky_render_info";
 inline constexpr const char* kSkyTransmittance = "transmittance_tex";
+inline constexpr const char* kShadowUbo = "shadow_ubo";
+inline constexpr const char* kShadowTexture = "tex_sampler";
+inline constexpr const char* kShadowMap = "shadow_map";
+inline constexpr const char* kSpotShadowMap = "spot_shadow_map";
+inline constexpr const char* kPointShadowMap = "point_shadow_map";
+inline constexpr const char* kShadowMapRaw = "shadow_map_raw";
+inline constexpr const char* kSpotShadowMapRaw = "spot_shadow_map_raw";
+inline constexpr const char* kPointShadowMapRaw = "point_shadow_map_raw";
+inline constexpr const char* kShadowGlobals = "shadow_globals";
+inline constexpr const char* kShadowMatrixPalettes = "u_matrix_palettes";
+inline constexpr const char* kShadowDebugAtlas = "shadow_atlas";
 
 }  // namespace shader_layouts
 }  // namespace core

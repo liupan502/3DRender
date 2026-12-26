@@ -118,6 +118,8 @@ namespace zr
                 glm::vec4 emissive_color;
                 glm::vec4 jitter_info;
                 glm::vec4 base_color_factor;
+                // x = receive shadow, y = alpha cutoff, z = alpha mask, w = cast shadow.
+                glm::vec4 shadow_params;
             };
 
             struct MaterialAbility
@@ -187,6 +189,15 @@ namespace zr
 
             bool get_depth_enabled() const;
             void set_depth_enabled(bool enabled);
+
+            bool get_cast_shadow_enabled() const;
+            void set_cast_shadow_enabled(bool enabled);
+            bool get_receive_shadow_enabled() const;
+            void set_receive_shadow_enabled(bool enabled);
+            bool get_alpha_mask_enabled() const;
+            void set_alpha_mask_enabled(bool enabled);
+            float get_alpha_cutoff() const;
+            void set_alpha_cutoff(float cutoff);
 
             int get_cull_mode() const;
 

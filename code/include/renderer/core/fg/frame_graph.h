@@ -59,6 +59,9 @@ namespace zr {
             }
 
             rhi::TextureRef get_texture_handle(const std::string& tex_name);
+            /// Subresource view for a declared graph resource (honours its
+            /// layer/level). Cached per frame slot for the current bake.
+            rhi::TextureViewRef get_texture_view_handle(const std::string& tex_name);
 
             void set_swapchain_texture(rhi::TextureRef tex);
 
@@ -83,6 +86,8 @@ namespace zr {
             void destroy_gpu_resources();
             rhi::TextureRef get_texture_for_resource(const std::string& resource_name,
                                                       uint32_t slot);
+            rhi::TextureViewRef get_or_create_resource_view(const std::string& resource_name,
+                                                            uint32_t slot);
             rhi::RenderTargetRef get_or_create_render_target_impl(
                 const PassPlan& pass_plan, uint32_t slot);
             std::shared_ptr<rhi::RenderTarget> get_or_create_render_target(
@@ -142,6 +147,8 @@ namespace zr {
             // render targets for swapchain pass, keyed by acquired image index
             std::unordered_map<std::string,
                 std::unordered_map<uint32_t, rhi::RenderTargetRef>> _swapchain_render_targets;
+            // Cached subresource views per graph resource and frame slot.
+            std::unordered_map<std::string, std::vector<rhi::TextureViewRef>> _resource_views;
 
             // Per frame slot layout state, indexed by pool index.
             std::vector<std::vector<rhi::TextureLayout>> _slot_layouts;

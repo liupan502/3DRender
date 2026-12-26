@@ -9,6 +9,7 @@
 #include <core/pipeline_cache.h>
 #include <utils/log.h>
 #include <core/device.h>
+#include <core/physical_device.h>
 #include <core/vk_common.h>
 #include <core/command_pool.h>
 #include <core/command_buffer.h>
@@ -530,6 +531,13 @@ void VulkanRHI::init(const zr::platform::PlatformContext& context)
     _swapchain_textures.clear();
     _render_pass_cache.clear();
     _context->init(context);
+    _image_cube_array_supported = false;
+    if (_context->get_device() && _context->get_device()->get_gpu()) {
+        VkPhysicalDeviceFeatures features{};
+        vkGetPhysicalDeviceFeatures(
+            _context->get_device()->get_gpu()->get(), &features);
+        _image_cube_array_supported = features.imageCubeArray == VK_TRUE;
+    }
     create_frame_sync();
     create_pipeline_cache();
     _upload_manager = std::make_unique<vulkan::VulkanUploadManager>(_context);
@@ -610,6 +618,11 @@ void VulkanRHI::queue_update_buffer(BufferRef buf, const void* data,
 TextureRef VulkanRHI::create_texture(const TextureCreateInfo& info)
 {
     return std::make_shared<vulkan::VulkanTexture>(_context, info);
+}
+
+TextureViewRef VulkanRHI::create_texture_view(const TextureViewCreateInfo& info)
+{
+    return std::make_shared<vulkan::VulkanTextureView>(_context, info);
 }
 
 void VulkanRHI::update_texture(TextureRef tex, void* data, uint32_t len, 
@@ -709,10 +722,40 @@ void VulkanRHI::update_desc_texture(DescriptorSetRef desc, SampleStateRef sample
     auto vk_desc = std::static_pointer_cast<vulkan::VulkanDescriptorSet>(desc);
     auto vk_sampler = std::static_pointer_cast<vulkan::VulkanSampleState>(sampler);
     auto vk_tex = std::static_pointer_cast<vulkan::VulkanTexture>(tex);
+    if (!vk_desc || !vk_sampler || !vk_tex || vk_tex->get_image_view() == VK_NULL_HANDLE) {
+        return;
+    }
 
     VkDescriptorImageInfo img_info{};
     img_info.sampler = vk_sampler->get_vk_sampler();
     img_info.imageView = vk_tex->get_image_view();
+    img_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = vk_desc->get();
+    write.dstBinding = binding_idx;
+    write.dstArrayElement = 0;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &img_info;
+
+    auto device = _context->get_device();
+    vkUpdateDescriptorSets(device->get_device(), 1, &write, 0, nullptr);
+}
+
+void VulkanRHI::update_desc_texture_view(DescriptorSetRef desc, SampleStateRef sampler,
+    TextureViewRef view, uint32_t binding_idx) {
+    auto vk_desc = std::static_pointer_cast<vulkan::VulkanDescriptorSet>(desc);
+    auto vk_sampler = std::static_pointer_cast<vulkan::VulkanSampleState>(sampler);
+    auto vk_view = std::static_pointer_cast<vulkan::VulkanTextureView>(view);
+    if (!vk_desc || !vk_sampler || !vk_view || vk_view->get_image_view() == VK_NULL_HANDLE) {
+        return;
+    }
+
+    VkDescriptorImageInfo img_info{};
+    img_info.sampler = vk_sampler->get_vk_sampler();
+    img_info.imageView = vk_view->get_image_view();
     img_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
     VkWriteDescriptorSet write{};
@@ -924,7 +967,7 @@ VkRenderPass VulkanRHI::get_or_create_render_pass(const RenderTargetCreateInfo& 
     VkSubpassDescription subpass{};
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     subpass.colorAttachmentCount = static_cast<uint32_t>(color_refs.size());
-    subpass.pColorAttachments = color_refs.data();
+    subpass.pColorAttachments = color_refs.empty() ? nullptr : color_refs.data();
     subpass.pResolveAttachments = has_resolve ? resolve_refs.data() : nullptr;
     subpass.pDepthStencilAttachment = has_depth ? &depth_ref : nullptr;
 

@@ -76,7 +76,11 @@ bool PipelineKey::operator==(const PipelineKey& rhs) const {
         sample_count != rhs.sample_count ||
         depth_test_enable != rhs.depth_test_enable ||
         depth_write_enable != rhs.depth_write_enable ||
-        depth_compare_op != rhs.depth_compare_op) {
+        depth_compare_op != rhs.depth_compare_op ||
+        depth_bias_enable != rhs.depth_bias_enable ||
+        depth_bias_constant_factor != rhs.depth_bias_constant_factor ||
+        depth_bias_slope_scale != rhs.depth_bias_slope_scale ||
+        depth_bias_clamp != rhs.depth_bias_clamp) {
         return false;
     }
     if (color_blend_attachments.size() != rhs.color_blend_attachments.size()) {
@@ -134,6 +138,14 @@ uint64_t PipelineKey::hash() const {
     hash_mix(hash, depth_test_enable ? 1u : 0u);
     hash_mix(hash, depth_write_enable ? 1u : 0u);
     hash_mix(hash, static_cast<uint64_t>(depth_compare_op));
+    hash_mix(hash, depth_bias_enable ? 1u : 0u);
+    uint32_t bias_bits = 0;
+    std::memcpy(&bias_bits, &depth_bias_constant_factor, sizeof(bias_bits));
+    hash_mix(hash, bias_bits);
+    std::memcpy(&bias_bits, &depth_bias_slope_scale, sizeof(bias_bits));
+    hash_mix(hash, bias_bits);
+    std::memcpy(&bias_bits, &depth_bias_clamp, sizeof(bias_bits));
+    hash_mix(hash, bias_bits);
 
     hash_mix(hash, color_blend_attachments.size());
     for (const auto& attachment : color_blend_attachments) {

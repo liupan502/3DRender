@@ -4,6 +4,7 @@
 
 #pragma once
 #include <scenegraph/component.h>
+#include <core/shadow_data.h>
 #include <glm/glm.hpp>
 #include <vector>
 namespace zr {
@@ -21,13 +22,48 @@ namespace zr {
             LIGHT_TYPE_MAX
         };
 
+        struct ShadowSettings {
+            /// Shadows are disabled by default so existing scenes keep the
+            /// unshadowed rendering path.
+            bool enabled{false};
+            uint32_t resolution{2048};
+            /// Number of cascades for directional shadows (clamped to 1..4).
+            uint32_t cascade_count{4};
+            float bias{0.0015f};
+            float normal_bias{0.02f};
+            float softness{1.0f};
+            /// PCSS light source radius in world units. Ignored by the PCF
+            /// filter; defaults to a small area light for opt-in PCSS.
+            float light_size{core::kDefaultShadowLightSize};
+            float max_distance{100.0f};
+            /// Per-light filter override. Only used when
+            /// use_quality_override is true; otherwise the renderer-wide
+            /// RendererConfig::shadow_quality preset applies.
+            core::ShadowQuality quality{core::ShadowQuality::Pcf};
+            bool use_quality_override{false};
+        };
+
         class Light : public Component{
         public:
             virtual std::type_index get_type() const override;
             Light(Node* node, LightType type) : Component(node),  _type(type){};
             inline LightType get_light_type() const { return _type;};
+
+            inline void set_shadow_enabled(bool enabled) {
+                if (_shadow.enabled != enabled) {
+                    _shadow.enabled = enabled;
+                    bump_version();
+                }
+            }
+            inline bool is_shadow_enabled() const { return _shadow.enabled; }
+            inline void set_shadow_settings(const ShadowSettings& settings) {
+                _shadow = settings;
+                bump_version();
+            }
+            inline const ShadowSettings& get_shadow_settings() const { return _shadow; }
         private:
             LightType _type{LIGHT_TYPE_NONE};
+            ShadowSettings _shadow;
             // glm::vec3 _color;
         };
 

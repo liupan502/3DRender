@@ -45,6 +45,7 @@ RectNode::RectNode(const std::string& name, float width, float height, std::shar
     triangles.emplace_back(DynamicMesh::Triangle{0, 1, 2});
     triangles.emplace_back(DynamicMesh::Triangle{0, 2, 3});
     // triangles.emplace_back(DynamicMesh::Triangle{0, 3, 2});
+    mesh->compute_local_bounds();
 
     std::shared_ptr<Material> mat = this->add_component<Material>();
     mat->set_light_enabled(false);

@@ -1,4 +1,5 @@
 #include <core/render_world.h>
+#include <core/shadow_map.h>
 
 #include <scenegraph/scene.h>
 #include <scenegraph/node.h>
@@ -10,6 +11,8 @@
 #include <scenegraph/light_manager.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <memory>
 
 namespace zr {
@@ -133,8 +136,14 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
                                               perspective->get_near(), perspective->get_far());
             proj[1][1] *= -1.0f;
             out.camera.proj_mat = proj;
+            out.camera.near_plane = perspective->get_near();
+            out.camera.far_plane = perspective->get_far();
+            out.camera.perspective = true;
         } else {
             out.camera.proj_mat = camera_ptr->get_projection();
+            out.camera.near_plane = 0.1f;
+            out.camera.far_plane = 1000.0f;
+            out.camera.perspective = false;
         }
         out.camera.valid = true;
     }
@@ -181,20 +190,28 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
                         transform->get_world_matrix() * glm::vec4(snapshot.info.direction, 0.0f);
                     snapshot.info.direction = glm::vec3(direction.x, direction.y, direction.z);
                 }
+                if (light) {
+                    snapshot.shadow = light->get_shadow_settings();
+                    snapshot.cast_shadow = snapshot.shadow.enabled;
+                }
             }
             out.lights.directional.push_back(snapshot);
         }
 
+        // Spot/point lights are extracted without the renderer light buffer
+        // cap so shadow slot selection can deterministically observe overflow
+        // lights; GPU light uploads still use the fixed kMax*Lights limits.
         const auto& point_nodes = light_manager->get_point_light_nodes();
-        const size_t point_count = std::min<size_t>(point_nodes.size(), MAX_POINT_LIGHT_NUM);
-        out.lights.point.reserve(point_count);
-        for (size_t i = 0; i < point_count; ++i) {
+        out.lights.point.reserve(point_nodes.size());
+        for (size_t i = 0; i < point_nodes.size(); ++i) {
             PointLightSnapshot snapshot;
             auto node = point_nodes[i];
             if (node) {
                 auto light = node->get_component<sg::PointLight>();
                 if (light) {
                     snapshot.info = light->get_light_info();
+                    snapshot.shadow = light->get_shadow_settings();
+                    snapshot.cast_shadow = snapshot.shadow.enabled;
                 }
                 auto transform = node->get_component<sg::Transform>();
                 if (transform) {
@@ -206,15 +223,16 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
         }
 
         const auto& spot_nodes = light_manager->get_spot_light_nodes();
-        const size_t spot_count = std::min<size_t>(spot_nodes.size(), MAX_SPOT_LIGHT_NUM);
-        out.lights.spot.reserve(spot_count);
-        for (size_t i = 0; i < spot_count; ++i) {
+        out.lights.spot.reserve(spot_nodes.size());
+        for (size_t i = 0; i < spot_nodes.size(); ++i) {
             SpotLightSnapshot snapshot;
             auto node = spot_nodes[i];
             if (node) {
                 auto light = node->get_component<sg::SpotLight>();
                 if (light) {
                     snapshot.info = light->get_light_info();
+                    snapshot.shadow = light->get_shadow_settings();
+                    snapshot.cast_shadow = snapshot.shadow.enabled;
                 }
                 auto transform = node->get_component<sg::Transform>();
                 if (transform) {
@@ -275,6 +293,10 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
                 snapshot.shader_desc = material_const.get_shader_desc();
                 snapshot.pbr_params = material_const.get_pbr_params();
                 snapshot.fragment_data = material_const.get_fragment_uniform_data();
+                snapshot.cast_shadow = material_const.get_cast_shadow_enabled();
+                snapshot.receive_shadow = material_const.get_receive_shadow_enabled();
+                snapshot.alpha_mask = material_const.get_alpha_mask_enabled();
+                snapshot.alpha_cutoff = material_const.get_alpha_cutoff();
                 snapshot.has_custom_buffer = snapshot.shader_desc.is_custom &&
                     snapshot.shader_desc.param_block_size > 0;
                 if (snapshot.has_custom_buffer) {
@@ -353,6 +375,7 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
             snapshot.version = mesh_version;
             snapshot.mesh = mesh;
             snapshot.is_dynamic = dynamic_cast<sg::DynamicMesh*>(mesh.get()) != nullptr;
+            snapshot.local_bounds = mesh->get_local_bounds();
             mesh_lookup[mesh_id] = out.meshes.size();
             out.meshes.push_back(std::move(snapshot));
         }
@@ -393,6 +416,340 @@ void RenderWorldExtractor::extract(sg::Scene& scene,
     }
 
     out.rebuild_lookup();
+
+    // Directional shadow snapshot: fit an ortho light frustum (one per cascade)
+    // to the world bounds / camera frustum slices of all visible renderable
+    // geometry and select casters.
+    out.shadow = DirectionalShadowSnapshot{};
+    out.shadow.map_size = _shadow_map_size;
+    out.shadow.max_cascades = _shadow_max_cascades;
+    out.shadow.debug_mode = _shadow_debug_mode;
+    out.shadow.camera_view = out.camera.view_mat;
+    out.shadow.blend_fraction = 0.1f;
+    sg::BoundingBox scene_bounds;
+    for (const auto& item : out.draw_items) {
+        if (!item.visible) {
+            continue;
+        }
+        const MeshSnapshot* mesh_snapshot = out.find_mesh(item.mesh_id);
+        if (!mesh_snapshot || !mesh_snapshot->local_bounds.valid) {
+            continue;
+        }
+        // Skinned meshes deform outside their rest-pose local bounds. Union
+        // the local bounds transformed by every joint palette matrix (with
+        // the node world transform applied afterwards as the main/shadow
+        // shaders do) so the shadow fit depth range stays conservative.
+        bool included_skinned = false;
+        if (item.skin_id != 0) {
+            const SkinSnapshot* skin_snapshot = out.find_skin(item.skin_id);
+            if (skin_snapshot) {
+                const size_t joint_count = std::min<size_t>(
+                    skin_snapshot->joint_count, skin_snapshot->palette.size());
+                for (size_t joint = 0; joint < joint_count; ++joint) {
+                    scene_bounds.include(transform_bounding_box(
+                        mesh_snapshot->local_bounds,
+                        item.world_mat * skin_snapshot->palette[joint]));
+                    included_skinned = true;
+                }
+            }
+        }
+        if (!included_skinned) {
+            scene_bounds.include(transform_bounding_box(
+                mesh_snapshot->local_bounds, item.world_mat));
+        }
+    }
+
+    // Shadow casters are shared by every shadow-casting light type. Populate
+    // lazily so default scenes without any shadow-enabled light keep the
+    // caster list empty (matching the G1/G2 contract).
+    bool casters_collected = false;
+    auto ensure_shadow_casters = [&]() -> const std::vector<DrawItem>& {
+        if (casters_collected) {
+            return out.shadow_casters;
+        }
+        casters_collected = true;
+        for (const auto& item : out.draw_items) {
+            if (!item.visible) {
+                continue;
+            }
+            const MaterialSnapshot* material = out.find_material(item.material_id);
+            if (!material || !is_shadow_caster(*material, item.transparent)) {
+                continue;
+            }
+            out.shadow_casters.push_back(item);
+        }
+        return out.shadow_casters;
+    };
+
+    if (scene_bounds.valid) {
+        for (size_t i = 0; i < out.lights.directional.size(); ++i) {
+            const DirectionalLightSnapshot& directional = out.lights.directional[i];
+            if (!directional.cast_shadow) {
+                continue;
+            }
+            const sg::ShadowSettings& settings = directional.shadow;
+            const uint32_t requested_cascades = clamp_shadow_cascade_count(
+                settings.cascade_count, _shadow_max_cascades);
+            float max_distance = settings.max_distance;
+            if (!(max_distance > 0.0f) || !std::isfinite(max_distance)) {
+                max_distance = out.camera.far_plane > 0.0f
+                    ? out.camera.far_plane : 100.0f;
+            }
+
+            CascadeSplits splits;
+            bool use_cascades = out.camera.valid && requested_cascades > 1;
+            if (use_cascades) {
+                splits = compute_cascade_splits(out.camera.near_plane,
+                                                out.camera.far_plane,
+                                                max_distance,
+                                                requested_cascades, 0.5f);
+                if (splits.count <= 1) {
+                    use_cascades = false;
+                }
+            }
+
+            DirectionalShadowFit first_fit;
+            if (!use_cascades) {
+                // Single-cascade fallback reuses the G1 world-bounds fit.
+                first_fit = compute_directional_shadow_fit(
+                    directional.info.direction, scene_bounds, _shadow_map_size);
+                if (!first_fit.valid) {
+                    break;
+                }
+                float effective_far = out.camera.valid
+                    ? out.camera.far_plane : max_distance;
+                if (max_distance > 0.0f) {
+                    effective_far = std::min(effective_far, max_distance);
+                }
+                if (!(effective_far > 0.0f) || !std::isfinite(effective_far)) {
+                    effective_far = max_distance;
+                }
+                if (!use_cascades && out.camera.valid && splits.count == 1) {
+                    effective_far = splits.far_depths[0];
+                }
+                out.shadow.cascade_count = 1;
+                out.shadow.cascade_light_view_proj[0] = first_fit.light_view_proj;
+                out.shadow.split_depths[0] = effective_far;
+                out.shadow.cascade_texel_size[0] = first_fit.world_texel_size;
+            } else {
+                bool any_valid = false;
+                DirectionalShadowFit last_fit;
+                for (uint32_t cascade = 0; cascade < splits.count; ++cascade) {
+                    const float slice_near = cascade == 0
+                        ? std::max(out.camera.near_plane, 1e-4f)
+                        : splits.far_depths[cascade - 1];
+                    const float slice_far = splits.far_depths[cascade];
+                    DirectionalShadowFit cascade_fit;
+                    std::array<glm::vec3, 8> corners{};
+                    if (compute_camera_frustum_slice_corners(
+                            out.camera.view_mat, out.camera.proj_mat,
+                            slice_near, slice_far, corners)) {
+                        cascade_fit = compute_directional_shadow_cascade_fit(
+                            directional.info.direction, corners, scene_bounds,
+                            _shadow_map_size);
+                    }
+                    if (!cascade_fit.valid) {
+                        cascade_fit = compute_directional_shadow_fit(
+                            directional.info.direction, scene_bounds,
+                            _shadow_map_size);
+                    }
+                    if (!cascade_fit.valid) {
+                        any_valid = false;
+                        break;
+                    }
+                    any_valid = true;
+                    out.shadow.cascade_light_view_proj[cascade] =
+                        cascade_fit.light_view_proj;
+                    out.shadow.split_depths[cascade] = splits.far_depths[cascade];
+                    out.shadow.cascade_texel_size[cascade] =
+                        cascade_fit.world_texel_size;
+                    last_fit = cascade_fit;
+                }
+                if (!any_valid) {
+                    break;
+                }
+                out.shadow.cascade_count = splits.count;
+                first_fit = last_fit;
+                first_fit.light_view_proj = out.shadow.cascade_light_view_proj[0];
+                first_fit.world_texel_size = out.shadow.cascade_texel_size[0];
+            }
+
+            out.shadow.enabled = true;
+            out.shadow.light_index = static_cast<uint32_t>(i);
+            out.shadow.map_size = _shadow_map_size;
+            out.shadow.light_view_proj = out.shadow.cascade_light_view_proj[0];
+            out.shadow.light_direction = first_fit.light_direction;
+            out.shadow.depth_bias = settings.bias;
+            out.shadow.normal_bias = settings.normal_bias;
+            out.shadow.softness = settings.softness;
+            out.shadow.light_size = settings.light_size;
+            out.shadow.near_plane = first_fit.near_plane;
+            out.shadow.far_plane = first_fit.far_plane;
+            out.shadow.quality = resolve_shadow_quality(
+                _shadow_quality, settings.quality, settings.use_quality_override);
+            out.shadow.max_distance = max_distance;
+            out.shadow.world_texel_size = out.shadow.cascade_texel_size[0];
+            out.shadow.world_bounds = scene_bounds;
+
+            ensure_shadow_casters();
+            out.shadow.caster_count = static_cast<uint32_t>(out.shadow_casters.size());
+            if (out.shadow_casters.empty()) {
+                out.shadow.enabled = false;
+            }
+            if (out.shadow.enabled) {
+                const uint32_t cascade_count = std::min(
+                    out.shadow.cascade_count, kMaxShadowCascades);
+                for (uint32_t cascade = 0; cascade < cascade_count; ++cascade) {
+                    ShadowFrustum frustum;
+                    const bool have_frustum = extract_shadow_frustum_planes(
+                        out.shadow.cascade_light_view_proj[cascade], frustum);
+                    auto& indices =
+                        out.cascade_shadow_caster_indices[cascade];
+                    indices.reserve(out.shadow_casters.size());
+                    for (uint32_t index = 0;
+                         index < out.shadow_casters.size(); ++index) {
+                        const DrawItem& caster = out.shadow_casters[index];
+                        const MeshSnapshot* caster_mesh =
+                            out.find_mesh(caster.mesh_id);
+                        bool include = true;
+                        // Skinned casters and casters with missing/invalid
+                        // bounds are conservatively included in every cascade;
+                        // only well-bounded rigid casters are frustum culled.
+                        if (have_frustum && caster.skin_id == 0 &&
+                            caster_mesh &&
+                            caster_mesh->local_bounds.valid) {
+                            const sg::BoundingBox bounds =
+                                transform_bounding_box(
+                                    caster_mesh->local_bounds,
+                                    caster.world_mat);
+                            include = shadow_frustum_intersects_aabb(
+                                frustum, bounds);
+                        }
+                        if (include) {
+                            indices.push_back(index);
+                        }
+                    }
+                    out.shadow.cascade_caster_count[cascade] =
+                        static_cast<uint32_t>(indices.size());
+                }
+            }
+            break;
+        }
+    }
+
+    auto shadow_range_from_inverse = [](float range_inverse, float fallback) {
+        if (std::isfinite(range_inverse) && range_inverse > 1e-6f) {
+            return 1.0f / range_inverse;
+        }
+        return (std::isfinite(fallback) && fallback > 0.0f) ? fallback : 100.0f;
+    };
+    auto shadow_fallback_range = [](const sg::ShadowSettings& settings) {
+        return (std::isfinite(settings.max_distance) &&
+                settings.max_distance > 0.0f) ? settings.max_distance : 100.0f;
+    };
+
+    // Spot shadow snapshots. Enabled lights are compacted into deterministic
+    // slots in light order; disabled and over-budget lights stay unshadowed.
+    // Only the first kMaxShadowedSpotLights light indices can be addressed by
+    // the lighting shader, so higher-index lights never consume a slot.
+    const size_t spot_limit = std::min<size_t>(
+        out.lights.spot.size(), kMaxShadowedSpotLights);
+    std::vector<bool> spot_enabled(spot_limit, false);
+    for (size_t i = 0; i < spot_limit; ++i) {
+        spot_enabled[i] = out.lights.spot[i].cast_shadow;
+    }
+    const std::vector<uint32_t> spot_slots =
+        assign_shadow_slots(spot_enabled, kMaxShadowedSpotLights);
+    for (size_t i = 0; i < spot_limit; ++i) {
+        const uint32_t slot = spot_slots[i];
+        if (slot == kInvalidShadowSlot || slot >= kMaxShadowedSpotLights) {
+            continue;
+        }
+        const SpotLightSnapshot& light = out.lights.spot[i];
+        const sg::ShadowSettings& settings = light.shadow;
+        const float range = shadow_range_from_inverse(
+            light.info.range_inverse, shadow_fallback_range(settings));
+        const SpotShadowFit fit = compute_spot_shadow_fit(
+            glm::vec3(light.world_position), light.info.direction,
+            light.info.outer_angle_cos, light.info.inner_angle_cos,
+            range, _spot_shadow_map_size);
+        if (!fit.valid) {
+            continue;
+        }
+        SpotShadowSnapshot& snapshot = out.spot_shadows[slot];
+        snapshot.enabled = true;
+        snapshot.light_index = static_cast<uint32_t>(i);
+        snapshot.slot_index = slot;
+        snapshot.map_size = _spot_shadow_map_size;
+        snapshot.light_view_proj = fit.light_view_proj;
+        snapshot.light_position = fit.light_position;
+        snapshot.light_direction = fit.light_direction;
+        snapshot.range = fit.range;
+        snapshot.near_plane = fit.near_plane;
+        snapshot.far_plane = fit.far_plane;
+        snapshot.inner_angle_cos = light.info.inner_angle_cos;
+        snapshot.outer_angle_cos = light.info.outer_angle_cos;
+        snapshot.depth_bias = settings.bias;
+        snapshot.normal_bias = settings.normal_bias;
+        snapshot.softness = settings.softness;
+        snapshot.light_size = settings.light_size;
+        snapshot.quality = resolve_shadow_quality(
+            _shadow_quality, settings.quality, settings.use_quality_override);
+        out.spot_shadow_count = std::max(out.spot_shadow_count, slot + 1);
+    }
+
+    // Point shadow snapshots (six cube faces per selected point light).
+    if (_point_shadows_enabled) {
+        const size_t point_limit = std::min<size_t>(
+            out.lights.point.size(), kMaxShadowedPointLights);
+        std::vector<bool> point_enabled(point_limit, false);
+        for (size_t i = 0; i < point_limit; ++i) {
+            point_enabled[i] = out.lights.point[i].cast_shadow;
+        }
+        const std::vector<uint32_t> point_slots =
+            assign_shadow_slots(point_enabled, kMaxShadowedPointLights);
+        for (size_t i = 0; i < point_limit; ++i) {
+            const uint32_t slot = point_slots[i];
+            if (slot == kInvalidShadowSlot || slot >= kMaxShadowedPointLights) {
+                continue;
+            }
+            const PointLightSnapshot& light = out.lights.point[i];
+            const sg::ShadowSettings& settings = light.shadow;
+            const float range = shadow_range_from_inverse(
+                light.info.range_inverse, shadow_fallback_range(settings));
+            const PointShadowFit fit = compute_point_shadow_fit(
+                glm::vec3(light.world_position), range,
+                _point_shadow_map_size);
+            if (!fit.valid) {
+                continue;
+            }
+            PointShadowSnapshot& snapshot = out.point_shadows[slot];
+            snapshot.enabled = true;
+            snapshot.light_index = static_cast<uint32_t>(i);
+            snapshot.slot_index = slot;
+            snapshot.base_array_layer = slot * kPointShadowFaceCount;
+            snapshot.cube_layer = slot;
+            snapshot.map_size = _point_shadow_map_size;
+            snapshot.light_position = fit.light_position;
+            snapshot.range = fit.range;
+            snapshot.near_plane = fit.near_plane;
+            snapshot.far_plane = fit.far_plane;
+            snapshot.face_light_view = fit.face_light_view;
+            snapshot.face_light_projection = fit.face_light_projection;
+            snapshot.face_light_view_proj = fit.face_light_view_proj;
+            snapshot.depth_bias = settings.bias;
+            snapshot.normal_bias = settings.normal_bias;
+            snapshot.softness = settings.softness;
+            snapshot.light_size = settings.light_size;
+            snapshot.quality = resolve_shadow_quality(
+                _shadow_quality, settings.quality, settings.use_quality_override);
+            out.point_shadow_count = std::max(out.point_shadow_count, slot + 1);
+        }
+    }
+
+    if (out.spot_shadow_count > 0 || out.point_shadow_count > 0) {
+        ensure_shadow_casters();
+    }
 }
 
 }  // namespace core

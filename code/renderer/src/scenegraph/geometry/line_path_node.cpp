@@ -218,6 +218,7 @@ LinePathNode::LinePathNode(const std::string &name, const std::vector<float> lin
         triangles.emplace_back(DynamicMesh::Triangle{(uint16_t)(base + 1), (uint16_t)(base + 3), (uint16_t)(base + 2)});
     }
 
+    mesh->compute_local_bounds();
     std::shared_ptr<Material> mat = this->add_component<Material>();
     mat->set_light_enabled(false);
     mat->update_texture(TEXTURE_TYPE_DIFFUSE, tex);

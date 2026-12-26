@@ -21,8 +21,26 @@ namespace rhi{
 
     enum SamplerCompareFunction
     {
-	    SCF_NEVER,
-	    SCF_LESS
+        SCF_NEVER = 0,
+        SCF_LESS = 1,
+        SCF_EQUAL = 2,
+        SCF_LESS_OR_EQUAL = 3,
+        SCF_GREATER = 4,
+        SCF_NOT_EQUAL = 5,
+        SCF_GREATER_OR_EQUAL = 6,
+        SCF_ALWAYS = 7
+    };
+
+    /// Logical border color modes supported by the RHI sampler abstraction.
+    /// Legacy callers only used 0 (transparent black) and non-zero (integer
+    /// opaque white); the additional float modes keep comparison samplers
+    /// validation-clean while remaining backward compatible.
+    enum SamplerBorderColor : uint32_t
+    {
+        SBC_FLOAT_TRANSPARENT_BLACK = 0,
+        SBC_INT_OPAQUE_WHITE = 1,
+        SBC_FLOAT_OPAQUE_WHITE = 2,
+        SBC_FLOAT_OPAQUE_BLACK = 3
     };
 
     enum ShaderModuleType {
@@ -145,5 +163,48 @@ namespace rhi{
         SST_COMPUTE     =    0x4,
     };
 
-    
+    inline bool sampler_compare_enable(SamplerCompareFunction scf) noexcept {
+        return scf != SamplerCompareFunction::SCF_NEVER;
+    }
+
+    inline CompareOp sampler_compare_function_to_compare_op(
+            SamplerCompareFunction scf) noexcept {
+        switch (scf) {
+            case SamplerCompareFunction::SCF_NEVER:            return CompareOp::CO_NEVER;
+            case SamplerCompareFunction::SCF_LESS:             return CompareOp::CO_LESS;
+            case SamplerCompareFunction::SCF_EQUAL:            return CompareOp::CO_EQUAL;
+            case SamplerCompareFunction::SCF_LESS_OR_EQUAL:    return CompareOp::CO_LESS_OR_EQUAL;
+            case SamplerCompareFunction::SCF_GREATER:          return CompareOp::CO_GREATER;
+            case SamplerCompareFunction::SCF_NOT_EQUAL:        return CompareOp::CO_NOT_EQUAL;
+            case SamplerCompareFunction::SCF_GREATER_OR_EQUAL: return CompareOp::CO_GREATER_OR_EQUAL;
+            case SamplerCompareFunction::SCF_ALWAYS:           return CompareOp::CO_ALWAYS;
+            default:                                           return CompareOp::CO_NEVER;
+        }
+    }
+
+    /// Resolve the effective border color. Comparison samplers must use a
+    /// float opaque border color in Vulkan, so any legacy value (including
+    /// transparent black) is promoted to float opaque white unless opaque
+    /// black was explicitly requested.
+    inline SamplerBorderColor resolve_sampler_border_color(
+            uint32_t border_color, bool compare_enable) noexcept {
+        if (compare_enable) {
+            return border_color == static_cast<uint32_t>(
+                       SamplerBorderColor::SBC_FLOAT_OPAQUE_BLACK)
+                ? SamplerBorderColor::SBC_FLOAT_OPAQUE_BLACK
+                : SamplerBorderColor::SBC_FLOAT_OPAQUE_WHITE;
+        }
+        switch (border_color) {
+            case SBC_FLOAT_TRANSPARENT_BLACK:
+                return SBC_FLOAT_TRANSPARENT_BLACK;
+            case SBC_FLOAT_OPAQUE_WHITE:
+                return SBC_FLOAT_OPAQUE_WHITE;
+            case SBC_FLOAT_OPAQUE_BLACK:
+                return SBC_FLOAT_OPAQUE_BLACK;
+            case SBC_INT_OPAQUE_WHITE:
+            default:
+                return SBC_INT_OPAQUE_WHITE;
+        }
+    }
+
 };

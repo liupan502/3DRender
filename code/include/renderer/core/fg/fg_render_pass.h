@@ -20,6 +20,11 @@ namespace zr {
 
         struct PassResources {
             std::vector<rhi::TextureRef> input_textures;
+            // Subresource views aligned with input_textures. Layered/cube
+            // resources expose a view of the declared layer/face; plain 2D
+            // resources expose their full default view.
+            std::vector<rhi::TextureViewRef> input_texture_views;
+            std::vector<rhi::AttachmentInfo> input_attachment_infos;
             rhi::RenderTargetRef render_target;
         };
 

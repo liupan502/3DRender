@@ -3,6 +3,7 @@
 //
 
 #include <core/material_package.h>
+#include <core/shadow_data.h>
 
 #include <platform/virtual_file_system.h>
 
@@ -94,6 +95,25 @@ std::vector<ShaderBindingInfo> legacy_bindings_for_variant(
                                         kDescriptorTypeUniformBuffer, kStageFragment, 1));
         bindings.push_back(make_binding("light_globals", 0, 19,
                                         kDescriptorTypeUniformBuffer, kStageFragment, 1));
+        bindings.push_back(make_binding("shadow_map", 0, 8,
+                                        kDescriptorTypeSampler, kStageFragment, 1));
+        bindings.push_back(make_binding("shadow_globals", 0, 9,
+                                        kDescriptorTypeUniformBuffer, kStageFragment, 1));
+        bindings.push_back(make_binding(
+            "spot_shadow_map", 0, kShadowMaterialBindingSpotMap,
+            kDescriptorTypeSampler, kStageFragment, 1));
+        bindings.push_back(make_binding(
+            "point_shadow_map", 0, kShadowMaterialBindingPointMap,
+            kDescriptorTypeSampler, kStageFragment, 1));
+        bindings.push_back(make_binding(
+            "shadow_map_raw", 0, kShadowMaterialBindingDirectionalRaw,
+            kDescriptorTypeSampler, kStageFragment, 1));
+        bindings.push_back(make_binding(
+            "spot_shadow_map_raw", 0, kShadowMaterialBindingSpotRaw,
+            kDescriptorTypeSampler, kStageFragment, 1));
+        bindings.push_back(make_binding(
+            "point_shadow_map_raw", 0, kShadowMaterialBindingPointRaw,
+            kDescriptorTypeSampler, kStageFragment, 1));
     }
     if (env) {
         bindings.push_back(make_binding("env_tex_sampler", 0, 15,
@@ -127,6 +147,72 @@ void merge_binding_into(std::vector<ShaderBindingInfo>& all,
 }
 
 }  // namespace
+
+bool is_engine_reserved_material_binding(uint32_t binding) {
+    if (binding >= kShadowMaterialBindingReservedMin &&
+        binding <= kShadowMaterialBindingReservedMax) {
+        return true;
+    }
+    switch (binding) {
+        case 0:
+        case 2:
+        case 8:
+        case 9:
+        case 25:
+            return true;
+        default:
+            return binding >= 10 && binding <= 20;
+    }
+}
+
+bool validate_custom_texture_bindings(
+        const std::vector<ShaderBindingInfo>& reflected_bindings,
+        const std::vector<MaterialTextureBindingRef>& textures,
+        std::string* error) {
+    std::vector<std::pair<uint32_t, std::string>> seen;
+    for (const auto& texture : textures) {
+        if (texture.binding < kCustomMaterialTextureBindingMin ||
+            texture.binding > kCustomMaterialTextureBindingMax) {
+            return set_error(
+                error,
+                "custom material texture '" + texture.name + "' binding " +
+                    std::to_string(texture.binding) +
+                    " is outside the allowed range [21, 31]");
+        }
+        if (is_engine_reserved_material_binding(texture.binding)) {
+            return set_error(
+                error,
+                "custom material texture '" + texture.name + "' binding " +
+                    std::to_string(texture.binding) +
+                    " collides with an engine-reserved binding");
+        }
+        for (const auto& binding : reflected_bindings) {
+            if (binding.set != 0 || binding.binding != texture.binding) {
+                continue;
+            }
+            if (binding.descriptor_type != kDescriptorTypeSampler ||
+                binding.name != texture.name) {
+                return set_error(
+                    error,
+                    "custom material texture '" + texture.name +
+                        "' binding " + std::to_string(texture.binding) +
+                        " collides with reflected binding '" + binding.name +
+                        "'");
+            }
+        }
+        for (const auto& prior : seen) {
+            if (prior.first == texture.binding) {
+                return set_error(
+                    error,
+                    "custom material textures '" + prior.second + "' and '" +
+                        texture.name + "' share binding " +
+                        std::to_string(texture.binding));
+            }
+        }
+        seen.emplace_back(texture.binding, texture.name);
+    }
+    return true;
+}
 
 bool MaterialShaderEntry::get_variant(
         const std::string& key, MaterialShaderVariantView& out) const {

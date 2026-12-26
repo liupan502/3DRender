@@ -60,6 +60,10 @@ rhi::GraphicsPipelineCreateInfo make_rhi_pipeline_info(
     ci.depth_test_enable = key.depth_test_enable;
     ci.depth_write_enable = key.depth_write_enable;
     ci.depth_compare_op = key.depth_compare_op;
+    ci.depth_bias_enable = key.depth_bias_enable;
+    ci.depth_bias_constant_factor = key.depth_bias_constant_factor;
+    ci.depth_bias_slope_scale = key.depth_bias_slope_scale;
+    ci.depth_bias_clamp = key.depth_bias_clamp;
     ci.color_blend_attachments = key.color_blend_attachments;
     ci.viewport = {0, 0, 0, 0};
     ci.subpass = key.subpass;
@@ -70,10 +74,12 @@ rhi::GraphicsPipelineCreateInfo make_rhi_pipeline_info(
     return ci;
 }
 
-DescriptorLayoutDesc build_material_layout_desc(
+bool build_material_layout_desc(
         const MaterialShaderVariantView& variant,
-        const sg::MaterialShaderDesc& shader_desc) {
-    DescriptorLayoutDesc layout_desc;
+        const sg::MaterialShaderDesc& shader_desc,
+        DescriptorLayoutDesc& layout_desc,
+        std::string* error) {
+    layout_desc = DescriptorLayoutDesc{};
     if (variant.bindings) {
         layout_desc.bindings.reserve(variant.bindings->size() +
                                      shader_desc.textures.size());
@@ -87,6 +93,20 @@ DescriptorLayoutDesc build_material_layout_desc(
             binding.stage = static_cast<rhi::ShaderStageType>(info.stage_flags);
             layout_desc.bindings.emplace_back(std::move(binding));
         }
+    }
+    // Validate custom .mat texture slots against the engine-reserved range and
+    // the variant's reflected bindings before adding any extra layout entries.
+    std::vector<MaterialTextureBindingRef> texture_refs;
+    texture_refs.reserve(shader_desc.textures.size());
+    for (const auto& texture : shader_desc.textures) {
+        texture_refs.push_back(
+            MaterialTextureBindingRef{texture.name, texture.binding});
+    }
+    const std::vector<ShaderBindingInfo> empty_bindings;
+    const std::vector<ShaderBindingInfo>& reflected =
+        variant.bindings ? *variant.bindings : empty_bindings;
+    if (!validate_custom_texture_bindings(reflected, texture_refs, error)) {
+        return false;
     }
     // Custom material textures declared by the .mat asset may not be present in
     // the shader source; preserve the legacy layout behaviour by adding them.
@@ -113,7 +133,7 @@ DescriptorLayoutDesc build_material_layout_desc(
         layout_desc.bindings.emplace_back(std::move(binding));
     }
     layout_desc.canonicalize();
-    return layout_desc;
+    return true;
 }
 
 }  // namespace
@@ -280,8 +300,15 @@ std::shared_ptr<Pipeline> PipelineCache::get_or_create_material_pipeline(
         return nullptr;
     }
 
-    DescriptorLayoutDesc layout_desc =
-        build_material_layout_desc(variant, shader_desc);
+    DescriptorLayoutDesc layout_desc;
+    std::string layout_error;
+    if (!build_material_layout_desc(variant, shader_desc, layout_desc,
+                                    &layout_error)) {
+        LOGE("material binding conflict for %s#%s: %s",
+             shader_desc.shader_package.c_str(),
+             shader_desc.shader_key.c_str(), layout_error.c_str());
+        return nullptr;
+    }
     auto ability = feature.get_material_ability();
 
     PipelineKey key;
@@ -411,17 +438,21 @@ std::shared_ptr<Pipeline> PipelineCache::get_or_create_engine_pipeline(
     key.primitive_restart_enable = false;
     key.polygon_mode = rhi::PolygonMode::PM_FILL;
     key.cull_mode = desc.cull_mode;
-    key.front_face = rhi::FrontFace::FF_COUNTER_CLOCKWISE;
+    key.front_face = desc.front_face;
     key.depth_clamp_enable = false;
     key.line_width = 1.0f;
     key.sample_count = sample_count;
     key.depth_test_enable = desc.depth_test_enable;
     key.depth_write_enable = desc.depth_write_enable;
     key.depth_compare_op = desc.depth_compare_op;
+    key.depth_bias_enable = desc.depth_bias_enable;
+    key.depth_bias_constant_factor = desc.depth_bias_constant_factor;
+    key.depth_bias_slope_scale = desc.depth_bias_slope_scale;
+    key.depth_bias_clamp = desc.depth_bias_clamp;
 
-    const uint32_t color_count = rt_state.color_attachment_count > 0
-        ? rt_state.color_attachment_count : 1u;
-    for (uint32_t i = 0; i < color_count; ++i) {
+    // Depth-only render targets (zero color attachments) legitimately have no
+    // color blend state; do not clamp to one attachment.
+    for (uint32_t i = 0; i < rt_state.color_attachment_count; ++i) {
         rhi::ColorBlendAttachmentState state{};
         state.blend_enable = desc.blend_enable;
         state.color_write_mask = 0xF;
@@ -441,15 +472,20 @@ std::shared_ptr<Pipeline> PipelineCache::get_or_create_engine_pipeline(
         std::string frag_spirv;
         if (_vfs) {
             vert_spirv = _vfs->load_content(desc.vertex_spv_path.c_str());
-            frag_spirv = _vfs->load_content(desc.fragment_spv_path.c_str());
+            if (!desc.fragment_spv_path.empty()) {
+                frag_spirv = _vfs->load_content(desc.fragment_spv_path.c_str());
+            }
         } else {
             auto vfs = utils::FileHelper::vfs();
             vert_spirv = vfs ? vfs->load_content(desc.vertex_spv_path.c_str())
                              : std::string();
-            frag_spirv = vfs ? vfs->load_content(desc.fragment_spv_path.c_str())
-                             : std::string();
+            if (!desc.fragment_spv_path.empty()) {
+                frag_spirv = vfs ? vfs->load_content(desc.fragment_spv_path.c_str())
+                                 : std::string();
+            }
         }
-        if (vert_spirv.empty() || frag_spirv.empty()) {
+        if (vert_spirv.empty() ||
+            (!desc.fragment_spv_path.empty() && frag_spirv.empty())) {
             LOGE("engine shader SPIR-V missing: %s / %s",
                  desc.vertex_spv_path.c_str(), desc.fragment_spv_path.c_str());
             return std::shared_ptr<Pipeline>();
@@ -464,7 +500,7 @@ std::shared_ptr<Pipeline> PipelineCache::get_or_create_engine_pipeline(
             shader_ci.is_bin = true;
             ci.vertex_shader = _rhi->create_shader_module(shader_ci);
         }
-        {
+        if (!frag_spirv.empty()) {
             rhi::ShaderModuleCreateInfo shader_ci{};
             shader_ci.type = rhi::ShaderModuleType::SMT_FRAGMENT;
             shader_ci.content = reinterpret_cast<uint8_t*>(frag_spirv.data());

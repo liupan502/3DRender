@@ -284,7 +284,10 @@ VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint3
     raster.polygonMode = polygon_mode_to_vk(info.polygon_mode);
     raster.cullMode = cull_mode_to_vk(info.cull_mode);
     raster.frontFace = front_face_to_vk(info.front_face);
-    raster.depthBiasEnable = VK_FALSE;
+    raster.depthBiasEnable = info.depth_bias_enable ? VK_TRUE : VK_FALSE;
+    raster.depthBiasConstantFactor = info.depth_bias_constant_factor;
+    raster.depthBiasSlopeFactor = info.depth_bias_slope_scale;
+    raster.depthBiasClamp = info.depth_bias_clamp;
     raster.lineWidth = info.line_width;
 
     VkPipelineMultisampleStateCreateInfo multisample{};
@@ -322,7 +325,7 @@ VkPipeline VulkanGraphicsPipeline::get_or_create(VkRenderPass render_pass, uint3
     color_blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     color_blend.logicOpEnable = VK_FALSE;
     color_blend.attachmentCount = static_cast<uint32_t>(vk_blend_attachments.size());
-    color_blend.pAttachments = vk_blend_attachments.data();
+    color_blend.pAttachments = vk_blend_attachments.empty() ? nullptr : vk_blend_attachments.data();
 
     VkGraphicsPipelineCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;

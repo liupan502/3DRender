@@ -72,6 +72,12 @@ struct PipelineKey {
     bool depth_write_enable{true};
     rhi::CompareOp depth_compare_op{rhi::CompareOp::CO_LESS};
 
+    // Depth bias rasterization state (defaults off).
+    bool depth_bias_enable{false};
+    float depth_bias_constant_factor{0.0f};
+    float depth_bias_slope_scale{0.0f};
+    float depth_bias_clamp{0.0f};
+
     // Color blend state (one entry per color attachment).
     std::vector<rhi::ColorBlendAttachmentState> color_blend_attachments;
 

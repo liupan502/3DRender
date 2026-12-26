@@ -4,6 +4,8 @@
 #include <core/asset_manager.h>
 #include <core/descriptor.h>
 #include <core/pipeline.h>
+#include <core/shadow_data.h>
+#include <core/shadow_map.h>
 #include <scenegraph/light_manager.h>
 #include <scenegraph/components/light.h>
 #include <scenegraph/components/material.h>
@@ -110,7 +112,11 @@ struct RenderResourceRegistry::Impl {
 
     struct NodeState {
         std::shared_ptr<UniformBuffer> ubo;
-        std::unordered_map<Pipeline*, std::shared_ptr<DescriptorSet>> descriptor_sets;
+        std::vector<std::shared_ptr<UniformBuffer>> shadow_ubos;
+        // Keyed by pipeline and a per-pass variant id (0 = main pass, 1..N =
+        // shadow cascades) so each cascade can bind its own UBO safely.
+        std::unordered_map<Pipeline*,
+            std::unordered_map<uint32_t, std::shared_ptr<DescriptorSet>>> descriptor_sets;
         glm::mat4 pre_world_mat{1.0f};
         bool has_pre_world_mat{false};
     };
@@ -134,6 +140,7 @@ struct RenderResourceRegistry::Impl {
         std::shared_ptr<UniformBuffer> point;
         std::shared_ptr<UniformBuffer> vertex_info;
         std::shared_ptr<UniformBuffer> sh;
+        std::shared_ptr<UniformBuffer> shadow_globals;
     };
 
     explicit Impl(rhi::RHI& rhi_in) : rhi(rhi_in) {}
@@ -172,6 +179,13 @@ struct RenderResourceRegistry::Impl {
     void ensure_sh_buffer() {
         if (!lights.sh) {
             lights.sh = std::make_shared<UniformBuffer>(rhi, 0, 9 * sizeof(glm::vec4));
+        }
+    }
+
+    void ensure_shadow_globals() {
+        if (!lights.shadow_globals) {
+            lights.shadow_globals = std::make_shared<UniformBuffer>(
+                rhi, 0, sizeof(ShadowGlobalsData));
         }
     }
 
@@ -614,6 +628,12 @@ struct RenderResourceRegistry::Impl {
                     9 * sizeof(glm::vec4), 0);
             }
         }
+
+        ensure_shadow_globals();
+        const ShadowGlobalsData shadow_globals = make_shadow_globals(world);
+        lights.shadow_globals->update(
+            reinterpret_cast<const uint8_t*>(&shadow_globals),
+            sizeof(shadow_globals), 0);
     }
 };
 
@@ -727,16 +747,17 @@ rhi::IndexFormat RenderResourceRegistry::get_mesh_index_format(uint64_t mesh_id)
     return it->second.index_format;
 }
 
-std::shared_ptr<DescriptorSet> RenderResourceRegistry::get_descriptor_set(uint64_t node_id,
-                                                                          Pipeline& pipeline) {
+std::shared_ptr<DescriptorSet> RenderResourceRegistry::get_descriptor_set(
+        uint64_t node_id, Pipeline& pipeline, uint32_t variant) {
     if (!_impl) {
         return nullptr;
     }
     auto& state = _impl->nodes[node_id];
-    auto it = state.descriptor_sets.find(&pipeline);
-    if (it == state.descriptor_sets.end()) {
+    auto& by_variant = state.descriptor_sets[&pipeline];
+    auto it = by_variant.find(variant);
+    if (it == by_variant.end()) {
         auto descriptor_set = pipeline.get_available_desc_set();
-        state.descriptor_sets.emplace(&pipeline, descriptor_set);
+        by_variant.emplace(variant, descriptor_set);
         return descriptor_set;
     }
     return it->second;
@@ -752,6 +773,23 @@ std::shared_ptr<UniformBuffer> RenderResourceRegistry::get_node_uniform_buffer(u
             _impl->rhi, 0, sizeof(UniformBufferObject));
     }
     return state.ubo;
+}
+
+std::shared_ptr<UniformBuffer> RenderResourceRegistry::get_node_shadow_uniform_buffer(
+        uint64_t node_id, uint32_t shadow_slot) {
+    if (!_impl) {
+        return nullptr;
+    }
+    auto& state = _impl->nodes[node_id];
+    if (state.shadow_ubos.size() < kMaxShadowUboSlots) {
+        state.shadow_ubos.resize(kMaxShadowUboSlots);
+    }
+    const uint32_t index = std::min(shadow_slot, kMaxShadowUboSlots - 1);
+    if (!state.shadow_ubos[index]) {
+        state.shadow_ubos[index] = std::make_shared<UniformBuffer>(
+            _impl->rhi, 0, sizeof(ShadowUniformBufferObject));
+    }
+    return state.shadow_ubos[index];
 }
 
 glm::mat4 RenderResourceRegistry::get_node_pre_world_mat(uint64_t node_id,
@@ -890,6 +928,14 @@ std::shared_ptr<UniformBuffer> RenderResourceRegistry::get_sh_buffer() {
         return nullptr;
     }
     return _impl->lights.sh;
+}
+
+std::shared_ptr<UniformBuffer> RenderResourceRegistry::get_shadow_globals_buffer() {
+    if (!_impl) {
+        return nullptr;
+    }
+    _impl->ensure_shadow_globals();
+    return _impl->lights.shadow_globals;
 }
 
 size_t RenderResourceRegistry::node_count() const {

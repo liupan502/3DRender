@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <rhi/rhi.h>
+#include <core/shadow_data.h>
 
 namespace zr {
     namespace core {
@@ -18,6 +19,15 @@ namespace zr {
             float bloom_inv_highlight{0.05f};
             bool enable_color_grading{true};
             std::string color_grading_path{"shaders/color_grading.bin"};
+            uint32_t shadow_map_size{2048};
+            uint32_t spot_shadow_map_size{1024};
+            uint32_t point_shadow_map_size{512};
+            uint32_t shadow_max_cascades{kMaxShadowCascades};
+            ShadowDebugMode shadow_debug_mode{ShadowDebugMode::Off};
+            /// Shadow filter preset (Pcf default; Pcss selects soft shadows).
+            ShadowQuality shadow_quality{ShadowQuality::Pcf};
+            /// Point cube-array shadows require imageCubeArray support.
+            bool enable_point_shadows{true};
         };
 
         struct PassModuleDescriptor {

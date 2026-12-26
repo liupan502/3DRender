@@ -76,6 +76,9 @@ namespace rhi {
         uint32_t swapchain_generation() const override { return _swapchain_generation; }
         bool swapchain_needs_recreate() const override { return _swapchain_dirty; }
         void request_swapchain_resize(uint32_t width, uint32_t height) override;
+        bool supports_image_cube_array() const override {
+            return _image_cube_array_supported;
+        }
         void transition_texture(TextureRef texture,
                                 TextureLayout old_layout,
                                 TextureLayout new_layout) override;
@@ -87,6 +90,8 @@ namespace rhi {
             uint32_t len, uint32_t offset) override;
 
         TextureRef create_texture(const TextureCreateInfo& info) override;
+
+        TextureViewRef create_texture_view(const TextureViewCreateInfo& info) override;
 
         void update_texture(TextureRef tex, void* data, uint32_t len, 
             uint32_t base_layer, uint32_t mip_level, bool generated_mip_map) override;
@@ -109,6 +114,9 @@ namespace rhi {
         DescriptorSetRef create_descriptor_set(DescriptorSetLayoutRef layout) override;
 
         void update_desc_texture(DescriptorSetRef desc, SampleStateRef sampler, TextureRef tex, uint32_t binding_idx) override;
+
+        void update_desc_texture_view(DescriptorSetRef desc, SampleStateRef sampler,
+            TextureViewRef view, uint32_t binding_idx) override;
 
         void begin_render_pass(RenderTargetRef rt, const RenderPassParams& params) override;
 
@@ -162,5 +170,6 @@ namespace rhi {
         bool _swapchain_dirty{true};
         bool _frame_active{false};
         bool _destroyed{false};
+        bool _image_cube_array_supported{false};
     };
 }

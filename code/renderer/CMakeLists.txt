@@ -67,6 +67,8 @@ add_library(z_renderer
         src/core/queue.cpp
         src/core/pipeline_manager.cpp
         src/core/renderers/light_renderer.cpp
+        src/core/renderers/shadow_renderer.cpp
+        src/core/renderers/shadow_debug_renderer.cpp
         src/core/renderers/quad_renderer.cpp
         src/core/renderers/bloom.cpp
         src/core/renderers/color_grading.cpp
@@ -86,6 +88,7 @@ add_library(z_renderer
         src/core/fg/pipeline_profile.cpp
 
         src/core/render_world.cpp
+        src/core/shadow_map.cpp
         src/core/render_resource_registry.cpp
         src/core/asset_manager.cpp
 

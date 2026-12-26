@@ -42,6 +42,7 @@ layout(binding = 18) uniform FragmentUniformBuffer {
     vec4 emissive_color;
     vec4 jitter_info;
     vec4 base_color_factor;
+    vec4 shadow_params;
 } frag_uni_buf;
 
 struct MaterialSurface {
@@ -98,6 +99,7 @@ layout(binding = 19) uniform LightGlobals {
     vec4 camera_position;
 } light_globals;
 
+#include "shadow.frag"
 #include "brdf.frag"
 
 vec4 base_color;
@@ -166,16 +168,30 @@ vec3 evaluate_custom_lighting(const MaterialVarying v, const MaterialSurface sur
 
     for (int i = 0; i < light_globals.counts.x; ++i) {
         vec3 light_direction = normalize(directional_light_infos[i].direction);
-        combined_color += compute_light_color(v, surface, light_direction,
+        vec3 directional_color = compute_light_color(v, surface, light_direction,
             directional_light_infos[i].color_intensity, 1.0, f0, view_dir, NoV);
+        if (shadow_globals.params.x > 0.5 &&
+            frag_uni_buf.shadow_params.x > 0.5 &&
+            i == int(shadow_globals.params2.z + 0.5)) {
+            directional_color *= evaluate_shadow(v_world_position, normal_vec,
+                light_direction);
+        }
+        combined_color += directional_color;
     }
 
     for (int i = 0; i < light_globals.counts.y; ++i) {
         vec3 to_light = light_globals.point_positions[i].xyz - v.world_position;
         vec3 ldir = to_light * point_lights.infos[i].range_inverse;
         float attenuation = clamp(1.0 - dot(ldir, ldir), 0.0, 1.0);
-        combined_color += compute_light_color(v, surface, normalize(to_light),
+        vec3 point_color = compute_light_color(v, surface, normalize(to_light),
             point_lights.infos[i].color, attenuation, f0, view_dir, NoV);
+        if (frag_uni_buf.shadow_params.x > 0.5 &&
+            shadow_globals.point_shadow_params[i].x > 0.5) {
+            point_color *= evaluate_point_shadow(
+                i, v_world_position, normal_vec,
+                light_globals.point_positions[i].xyz);
+        }
+        combined_color += point_color;
     }
 
     for (int i = 0; i < light_globals.counts.z; ++i) {
@@ -187,11 +203,23 @@ vec3 evaluate_custom_lighting(const MaterialVarying v, const MaterialSurface sur
         attenuation *= smoothstep(spot_lights.infos[i].outer_angle_cos,
                                   spot_lights.infos[i].inner_angle_cos,
                                   current_angle_cos);
-        combined_color += compute_light_color(v, surface, normalize(to_light),
+        vec3 spot_color = compute_light_color(v, surface, normalize(to_light),
             spot_lights.infos[i].color, attenuation, f0, view_dir, NoV);
+        if (frag_uni_buf.shadow_params.x > 0.5 &&
+            shadow_globals.spot_shadow_params[i].x > 0.5) {
+            spot_color *= evaluate_spot_shadow(
+                i, v_world_position, normal_vec, normalize(to_light));
+        }
+        combined_color += spot_color;
     }
 
-    return combined_color * surface.occlusion;
+    vec3 lit_color = combined_color * surface.occlusion;
+    vec3 debug_tint = shadow_debug_tint(v.world_position);
+    if (debug_tint.r >= 0.0) {
+        float luma = max(max(lit_color.r, lit_color.g), lit_color.b);
+        lit_color = debug_tint * (0.25 + 0.75 * luma);
+    }
+    return lit_color;
 }
 #endif
 

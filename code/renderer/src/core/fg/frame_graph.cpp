@@ -45,6 +45,7 @@ RenderGraph::~RenderGraph() {
 void RenderGraph::destroy_gpu_resources() {
     _slot_render_targets.clear();
     _swapchain_render_targets.clear();
+    _resource_views.clear();
     for (auto& pool : _pools) {
         pool.textures.clear();
     }
@@ -447,6 +448,13 @@ void RenderGraph::build_resource_plans() {
                 merged.level = std::max(merged.level, temp.info.level);
                 merged.layer_num = std::max(merged.layer_num, temp.info.layer_num);
                 merged.mip_num = std::max(merged.mip_num, temp.info.mip_num);
+                if (temp.info.type != rhi::TextureType::Texture2D) {
+                    merged.type = temp.info.type;
+                }
+                // Merge layer ranges so the shared image always covers every
+                // declared layer (layer is the base layer, layer_num total).
+                merged.layer_num = std::max<uint16_t>(
+                    merged.layer_num, static_cast<uint16_t>(merged.layer + 1));
             }
             merged.img_usage |= temp.info.img_usage;
             plan.resource_names.push_back(res_name);
@@ -509,7 +517,26 @@ bool RenderGraph::build_pool_plans() {
         ci.layer_num = static_cast<uint16_t>(std::max<uint32_t>(
             1, std::max<uint32_t>(info.layer_num, info.layer + 1)));
         ci.format = info.fmt;
+        ci.type = info.type;
+        if (ci.type == rhi::TextureType::Texture2D && ci.layer_num > 1) {
+            ci.type = rhi::TextureType::Texture2DArray;
+        }
+        if (ci.type == rhi::TextureType::TextureCube) {
+            ci.layer_num = 6;
+        } else if (ci.type == rhi::TextureType::TextureCubeArray) {
+            // Graph declarations address individual faces, so normalize the
+            // required array size up to a multiple of six layers.
+            const uint32_t required = std::max<uint32_t>(
+                1, std::max<uint32_t>(info.layer_num, info.layer + 1));
+            ci.layer_num = static_cast<uint16_t>(((required + 5) / 6) * 6);
+        }
         ci.flags = info.img_usage;
+        if (ci.type == rhi::TextureType::TextureCube ||
+            ci.type == rhi::TextureType::TextureCubeArray) {
+            // Graph-declared attachment dimensions for cube targets are face
+            // dimensions, not the legacy 4x3 cross-image layout.
+            ci.flags |= rhi::TextureCreateFlagBit::CubeFaceDimensions;
+        }
         ci.samples = info.samples;
         if (plan->sampled) {
             ci.flags |= rhi::TextureCreateFlagBit::ShaderResource;
@@ -760,6 +787,49 @@ rhi::TextureRef RenderGraph::get_texture_for_resource(const std::string& resourc
     return textures[slot % textures.size()];
 }
 
+rhi::TextureViewRef RenderGraph::get_or_create_resource_view(
+        const std::string& resource_name, uint32_t slot) {
+    auto tex_it = _tex_res_map.find(resource_name);
+    if (tex_it == _tex_res_map.end()) {
+        return nullptr;
+    }
+    auto img_it = _resource_to_image.find(resource_name);
+    if (img_it == _resource_to_image.end()) {
+        return nullptr;
+    }
+    auto plan_it = _image_plans.find(img_it->second);
+    if (plan_it == _image_plans.end() || plan_it->second.swapchain_import) {
+        // Swapchain textures are wrapped per acquired image; let the backend
+        // use the texture's default view rather than caching a stale view.
+        return nullptr;
+    }
+    auto& per_slot = _resource_views[resource_name];
+    if (per_slot.size() <= slot) {
+        per_slot.resize(slot + 1);
+    }
+    if (per_slot[slot]) {
+        return per_slot[slot];
+    }
+    rhi::TextureRef tex = get_texture_for_resource(resource_name, slot);
+    if (!tex || !_rhi) {
+        return nullptr;
+    }
+    const auto& info = tex_it->second->get_attachment_info();
+    rhi::TextureViewCreateInfo view_ci{};
+    view_ci.texture = tex;
+    view_ci.base_mip_level = info.level;
+    view_ci.mip_level_count = (info.level == 0 && info.mip_num > 1)
+        ? std::max<uint32_t>(1, info.mip_num) : 1;
+    view_ci.base_array_layer = info.layer;
+    view_ci.array_layer_count = 1;
+    auto view = _rhi->create_texture_view(view_ci);
+    if (!view) {
+        return nullptr;
+    }
+    per_slot[slot] = view;
+    return view;
+}
+
 rhi::RenderTargetRef RenderGraph::get_or_create_render_target_impl(
         const PassPlan& pass_plan, uint32_t slot) {
     auto pass_it = _render_pass_map.find(pass_plan.name);
@@ -783,6 +853,7 @@ rhi::RenderTargetRef RenderGraph::get_or_create_render_target_impl(
         attachment.first.initial_layout = initial;
         attachment.first.final_layout = final_layout;
         attachment.second = get_texture_for_resource(resource, slot);
+        attachment.first.view = get_or_create_resource_view(resource, slot);
         return attachment;
     };
 
@@ -908,6 +979,10 @@ void RenderGraph::execute(const RenderWorld& world, RenderResourceRegistry& regi
                 }
             }
             res.input_textures.emplace_back(tex);
+            res.input_texture_views.emplace_back(
+                get_or_create_resource_view(input, slot));
+            res.input_attachment_infos.emplace_back(
+                tex_it->second->get_attachment_info());
         }
 
         if (plan.is_swapchain && output_target) {
@@ -1009,6 +1084,15 @@ rhi::TextureRef RenderGraph::get_texture_handle(const std::string& tex_name) {
     const uint32_t slot = _rhi->current_frame_index() %
         std::max(1u, _frames_in_flight);
     return get_texture_for_resource(tex_name, slot);
+}
+
+rhi::TextureViewRef RenderGraph::get_texture_view_handle(const std::string& tex_name) {
+    if (!_rhi) {
+        return nullptr;
+    }
+    const uint32_t slot = _rhi->current_frame_index() %
+        std::max(1u, _frames_in_flight);
+    return get_or_create_resource_view(tex_name, slot);
 }
 
 void RenderGraph::set_swapchain_texture(rhi::TextureRef tex) {

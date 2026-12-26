@@ -105,6 +105,9 @@ namespace zr {
                                            uint32_t desc_count = 1, uint32_t dst_arr_ele = 0);
             void update_desc_set_texture_at(uint32_t binding_idx, rhi::SampleStateRef sampler,
                                             rhi::TextureRef img_view);
+            void update_desc_set_texture_view_at(uint32_t binding_idx,
+                                                 rhi::SampleStateRef sampler,
+                                                 rhi::TextureViewRef view);
 
             bool update_desc_set_buffer_named(
                 const std::string& name,
@@ -113,6 +116,9 @@ namespace zr {
             bool update_desc_set_texture_named(const std::string& name,
                                                rhi::SampleStateRef sampler,
                                                rhi::TextureRef img_view);
+            bool update_desc_set_texture_view_named(const std::string& name,
+                                                    rhi::SampleStateRef sampler,
+                                                    rhi::TextureViewRef view);
             bool find_binding(const std::string& name, uint32_t& out_binding) const;
 
             inline rhi::DescriptorSetRef get_rhi_desc_set() const {

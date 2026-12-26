@@ -81,7 +81,12 @@ public:
         bool depth_write_enable{false};
         rhi::CompareOp depth_compare_op{rhi::CompareOp::CO_LESS};
         rhi::CullMode cull_mode{rhi::CullMode::CM_NONE};
+        rhi::FrontFace front_face{rhi::FrontFace::FF_COUNTER_CLOCKWISE};
         bool blend_enable{false};
+        bool depth_bias_enable{false};
+        float depth_bias_constant_factor{0.0f};
+        float depth_bias_slope_scale{0.0f};
+        float depth_bias_clamp{0.0f};
     };
 
     std::shared_ptr<Pipeline> get_or_create_engine_pipeline(
@@ -102,7 +107,7 @@ struct PipelineRenderTargetState {
     std::vector<rhi::ColorFormat> color_formats;
     rhi::ColorFormat depth_format{rhi::ColorFormat::None};
     bool has_depth_attachment{false};
-    uint32_t color_attachment_count{1};
+    uint32_t color_attachment_count{0};
 };
 
 PipelineRenderTargetState extract_render_target_state(

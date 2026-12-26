@@ -780,6 +780,7 @@ bool GltfNode::try_parse_mesh(const cgltf_node *gltf_node, std::shared_ptr<Node>
         sg_mesh->set_indice_mesh_buffer(index_buffer);
         sg_mesh->set_indice_count(index_count);
         sg_mesh->set_index_format(index_format);
+        sg_mesh->compute_local_bounds();
 
         if (!try_parse_material(primitive.material, target)) {
             return false;
@@ -974,6 +975,8 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
     } else if (gltf_material->alpha_mode == cgltf_alpha_mode_mask) {
         sg_material->set_transparent_enabled(true);
         sg_material->set_blend_enabled(false);
+        sg_material->set_alpha_mask_enabled(true);
+        sg_material->set_alpha_cutoff(gltf_material->alpha_cutoff);
     }
     if (gltf_material->double_sided) {
         sg_material->set_cull_mode(0);

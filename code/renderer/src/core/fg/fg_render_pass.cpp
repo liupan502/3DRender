@@ -105,16 +105,22 @@ rhi::SampleCount FgRenderPass::get_sample_count() {
     if (_color_outputs.size() > 0) {
         return _fg->get_tex_res(*_color_outputs.begin())->get_attachment_info().samples;
     }
+    if (!_depth_stencil_outputs.empty()) {
+        return _fg->get_tex_res(*_depth_stencil_outputs.begin())->get_attachment_info().samples;
+    }
     return rhi::SampleCount::SC_COUNT_1;
 }
 
 rhi::Extent2D FgRenderPass::get_display_size() {
-    if (_color_outputs.size() > 0) {
+    if (!_color_outputs.empty()) {
         auto& attach_info =  _fg->get_tex_res(*_color_outputs.begin())->get_attachment_info();
         return rhi::Extent2D {attach_info.width, attach_info.height};
     }
-    auto& attach_info =  _fg->get_tex_res(*_depth_stencil_outputs.begin())->get_attachment_info();
-    return rhi::Extent2D {attach_info.width, attach_info.height};
+    if (!_depth_stencil_outputs.empty()) {
+        auto& attach_info =  _fg->get_tex_res(*_depth_stencil_outputs.begin())->get_attachment_info();
+        return rhi::Extent2D {attach_info.width, attach_info.height};
+    }
+    return rhi::Extent2D{};
 }
 
 std::vector<rhi::TextureRef> FgRenderPass::get_color_output_textures() {
