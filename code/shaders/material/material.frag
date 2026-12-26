@@ -236,6 +236,9 @@ void main() {
     MaterialVarying material_varying;
     material_varying.world_position = v_world_position;
     material_varying.normal = v_normal;
+    if (frag_uni_buf.texture_params.w > 0.5 && !gl_FrontFacing) {
+        material_varying.normal = -material_varying.normal;
+    }
     material_varying.uv = v_uv;
 #ifdef MATERIAL_UV1
     material_varying.uv1 = v_uv1;

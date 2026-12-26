@@ -974,6 +974,7 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         sg_material->set_environment_enabled(false);
         // glTF materials default to single-sided (doubleSided = false).
         sg_material->set_cull_mode(2);
+        sg_material->set_two_sided_enabled(false);
         sg_node->set_rendering_side(RENDERING_FRONT_SIDE);
         sg_material->update_texture(TEXTURE_TYPE_DIFFUSE, get_fallback_texture());
         return true;
@@ -1018,9 +1019,12 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
         sg_material->set_depth_write_enabled(true);
     }
     sg_material->set_cull_mode(gltf_material->double_sided ? 0 : 2);
+    // Enable the shader-side back-face normal flip for doubleSided materials;
+    // explicit single-sided materials keep it disabled.
+    sg_material->set_two_sided_enabled(gltf_material->double_sided);
     // Track glTF doubleSided on the renderable node so the transparent
     // categorization can route it to the two-pass double-sided transparent
-    // queue. Two-sided normal flipping (shader flag) is handled separately.
+    // queue.
     sg_node->set_rendering_side(gltf_material->double_sided
         ? RENDERING_DOUBLE_SIDE : RENDERING_FRONT_SIDE);
 
