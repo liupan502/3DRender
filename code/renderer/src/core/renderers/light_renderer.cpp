@@ -278,6 +278,35 @@ void LightRenderer::prepare(const RenderFrameContext& ctx, FgRenderPass& renderp
             _emissive_fallback_sampler =
                 ctx.rhi->create_sample_state(sampler_ci);
         }
+        if (!_occlusion_fallback_texture) {
+            // White 1x1 fallback so the material shader can always sample
+            // occlusion_tex_sampler; with occlusion strength applied this
+            // keeps surface.occlusion at 1.0 when no occlusion map exists.
+            rhi::TextureCreateInfo ci{};
+            ci.width = 1;
+            ci.height = 1;
+            ci.depth = 1;
+            ci.mip_num = 1;
+            ci.layer_num = 1;
+            ci.type = rhi::TextureType::Texture2D;
+            ci.format = rhi::ColorFormat::R8G8B8A8_UNORM;
+            ci.flags = rhi::TextureCreateFlagBit::ShaderResource |
+                       rhi::TextureCreateFlagBit::CPUWritable;
+            _occlusion_fallback_texture = ctx.rhi->create_texture(ci);
+            const uint8_t white[4] = {255, 255, 255, 255};
+            ctx.rhi->queue_update_texture(
+                _occlusion_fallback_texture, white, 4, 0, 0, false);
+        }
+        if (!_occlusion_fallback_sampler) {
+            rhi::SampleStateCreateInfo sampler_ci{};
+            sampler_ci.min_filter_type = rhi::SamplerFilterType::SF_NEAREST;
+            sampler_ci.mag_filter_type = rhi::SamplerFilterType::SF_NEAREST;
+            sampler_ci.address_u = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            sampler_ci.address_v = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            sampler_ci.address_w = rhi::SamplerAddressMode::SAM_CLAMP_EDGE;
+            _occlusion_fallback_sampler =
+                ctx.rhi->create_sample_state(sampler_ci);
+        }
     }
 }
 
@@ -524,6 +553,25 @@ void LightRenderer::execute(const RenderFrameContext& ctx,
                     desc_set->update_desc_set_texture_named(
                         shader_layouts::kEmissiveTexture, emissive_sampler,
                         emissive_texture);
+                }
+            }
+            // Every compiled material variant declares the occlusion sampler at
+            // binding 40, so always bind it with the same white fallback path.
+            {
+                rhi::TextureRef occlusion_texture = _occlusion_fallback_texture;
+                rhi::SampleStateRef occlusion_sampler = _occlusion_fallback_sampler;
+                if (material_snapshot->occlusion_texture.id) {
+                    auto texture = registry.get_texture(
+                        material_snapshot->occlusion_texture.id);
+                    if (texture.valid()) {
+                        occlusion_texture = texture.texture;
+                        occlusion_sampler = texture.sampler;
+                    }
+                }
+                if (occlusion_texture) {
+                    desc_set->update_desc_set_texture_named(
+                        shader_layouts::kOcclusionTexture, occlusion_sampler,
+                        occlusion_texture);
                 }
             }
             if (_shadow_sampler && shadow_texture) {

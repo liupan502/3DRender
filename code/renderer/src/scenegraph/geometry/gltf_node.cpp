@@ -370,10 +370,13 @@ bool GltfNode::parse_attribute(const cgltf_attribute& attribute, std::shared_ptr
             sg_attri_type = rhi::VertexAttribute::Normal;
             break;
         case cgltf_attribute_type_texcoord:
-            if (attribute.index != 0) {
+            if (attribute.index == 0) {
+                sg_attri_type = rhi::VertexAttribute::UV;
+            } else if (attribute.index == 1) {
+                sg_attri_type = rhi::VertexAttribute::UV2;
+            } else {
                 return true;
             }
-            sg_attri_type = rhi::VertexAttribute::UV;
             break;
         case cgltf_attribute_type_color:
             if (attribute.index != 0) {
@@ -525,6 +528,7 @@ bool GltfNode::try_parse_mesh(const cgltf_node *gltf_node, std::shared_ptr<Node>
         bool has_position = false;
         bool has_normal = false;
         bool has_uv = false;
+        bool has_uv1 = false;
         bool has_color = false;
         uint32_t vertex_count = 0;
 
@@ -537,6 +541,8 @@ bool GltfNode::try_parse_mesh(const cgltf_node *gltf_node, std::shared_ptr<Node>
                 has_normal = true;
             } else if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == 0) {
                 has_uv = true;
+            } else if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == 1) {
+                has_uv1 = true;
             }
             if (!parse_attribute(attribute, sg_mesh)) {
                 _error = "failed to parse vertex attribute";
@@ -577,6 +583,15 @@ bool GltfNode::try_parse_mesh(const cgltf_node *gltf_node, std::shared_ptr<Node>
                     VertexAttribute(sizeof(float) * 2, 0, rhi::VertexAttribute::UV),
                     vertex_count, default_uv, 2)) {
                 _error = "failed to synthesize TEXCOORD_0 attribute";
+                return false;
+            }
+        }
+        if (!has_uv1) {
+            const float default_uv1[2] = {0.0f, 0.0f};
+            if (!append_synthetic_attribute(sg_mesh,
+                    VertexAttribute(sizeof(float) * 2, 0, rhi::VertexAttribute::UV2),
+                    vertex_count, default_uv1, 2)) {
+                _error = "failed to synthesize TEXCOORD_1 attribute";
                 return false;
             }
         }
@@ -1019,6 +1034,25 @@ bool GltfNode::try_parse_material(const cgltf_material *gltf_material, std::shar
             return false;
         }
         sg_material->update_texture(TEXTURE_TYPE_EMISSIVE, sg_emissive_tex);
+    }
+
+    const cgltf_texture_view& occlusion_view = gltf_material->occlusion_texture;
+    sg_material->set_occlusion_strength(occlusion_view.scale);
+    if (occlusion_view.texcoord == 1) {
+        sg_material->set_occlusion_uv1(true);
+        sg_material->set_uv1_enabled(true);
+    } else {
+        sg_material->set_occlusion_uv1(false);
+    }
+    if (occlusion_view.texture) {
+        auto sg_occlusion_tex = get_texture(occlusion_view.texture);
+        if (!sg_occlusion_tex) {
+            if (_error.empty()) {
+                _error = "failed to load occlusion texture";
+            }
+            return false;
+        }
+        sg_material->update_texture(TEXTURE_TYPE_OCCLUSION, sg_occlusion_tex);
     }
 
     return true;

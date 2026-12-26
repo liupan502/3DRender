@@ -32,6 +32,10 @@ layout(location = 4) in uvec4 a_blend_indices;
 layout(location = 5) in vec4 a_color;
 #endif
 
+#ifdef MATERIAL_UV1
+layout(location = 6) in vec2 a_tex_coord_1;
+#endif
+
 layout(binding = 0) uniform UniformBufferObject {
     mat4 world_view_projection_mat;
     mat4 inverse_transpose_world_view_mat;
@@ -58,6 +62,7 @@ struct MaterialVertex {
     vec3 position;
     vec3 normal;
     vec2 uv;
+    vec2 uv1;
     vec4 color;
 };
 
@@ -65,6 +70,7 @@ struct MaterialVarying {
     vec3 world_position;
     vec3 normal;
     vec2 uv;
+    vec2 uv1;
     vec4 color;
 };
 
@@ -72,6 +78,9 @@ layout(location = 0) out vec3 v_world_position;
 layout(location = 1) out vec3 v_normal;
 layout(location = 2) out vec2 v_uv;
 layout(location = 3) out vec4 v_color;
+#ifdef MATERIAL_UV1
+layout(location = 4) out vec2 v_uv1;
+#endif
 layout(location = 6) out float visibility;
 layout(location = 7) out vec3 current_pdc_pos;
 layout(location = 8) out vec3 pre_pdc_pos;
@@ -107,6 +116,11 @@ void main() {
     v.normal = a_normal;
 #endif
     v.uv = a_tex_coord;
+#ifdef MATERIAL_UV1
+    v.uv1 = a_tex_coord_1;
+#else
+    v.uv1 = vec2(0.0);
+#endif
 #ifdef VERTEX_COLOR
     v.color = a_color;
 #else
@@ -120,6 +134,9 @@ void main() {
     v_normal = normalize(
         mat3(ubo_arr[gl_InstanceIndex].inverse_transpose_world_mat) * v.normal);
     v_uv = v.uv;
+#ifdef MATERIAL_UV1
+    v_uv1 = v.uv1;
+#endif
     v_color = v.color;
     visibility = ubo_arr[gl_InstanceIndex].params.x;
 }

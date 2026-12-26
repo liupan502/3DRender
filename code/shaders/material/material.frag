@@ -22,6 +22,7 @@ struct MaterialVarying {
     vec3 world_position;
     vec3 normal;
     vec2 uv;
+    vec2 uv1;
     vec4 color;
 };
 
@@ -29,6 +30,9 @@ layout(location = 0) in vec3 v_world_position;
 layout(location = 1) in vec3 v_normal;
 layout(location = 2) in vec2 v_uv;
 layout(location = 3) in vec4 v_color;
+#ifdef MATERIAL_UV1
+layout(location = 4) in vec2 v_uv1;
+#endif
 
 layout(location = 6) in float obj_visibility;
 layout(location = 7) in vec3 current_pdc_pos;
@@ -39,6 +43,7 @@ layout(location = 1) out vec4 velocity_color;
 
 layout(binding = 10) uniform sampler2D tex_sampler;
 layout(binding = 39) uniform sampler2D emissive_tex_sampler;
+layout(binding = 40) uniform sampler2D occlusion_tex_sampler;
 layout(binding = 18) uniform FragmentUniformBuffer {
     vec4 emissive_color;
     vec4 jitter_info;
@@ -232,6 +237,11 @@ void main() {
     material_varying.world_position = v_world_position;
     material_varying.normal = v_normal;
     material_varying.uv = v_uv;
+#ifdef MATERIAL_UV1
+    material_varying.uv1 = v_uv1;
+#else
+    material_varying.uv1 = material_varying.uv;
+#endif
     material_varying.color = v_color;
 
     MaterialSurface surface;
@@ -261,6 +271,15 @@ void main() {
     material_surface(material_varying, surface);
     surface.emissive += texture(emissive_tex_sampler, material_varying.uv).rgb
                       * frag_uni_buf.emissive_color.rgb;
+
+    vec2 occlusion_uv = material_varying.uv;
+#ifdef MATERIAL_UV1
+    if (frag_uni_buf.texture_params.y > 0.5) {
+        occlusion_uv = material_varying.uv1;
+    }
+#endif
+    float occlusion_sample = texture(occlusion_tex_sampler, occlusion_uv).r;
+    surface.occlusion = mix(1.0, occlusion_sample, frag_uni_buf.texture_params.x);
 
     vec4 color = surface.base_color;
     color.a = surface.alpha;

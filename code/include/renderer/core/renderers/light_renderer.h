@@ -40,6 +40,8 @@ namespace core {
         rhi::SampleStateRef _shadow_raw_sampler;
         rhi::TextureRef _emissive_fallback_texture;
         rhi::SampleStateRef _emissive_fallback_sampler;
+        rhi::TextureRef _occlusion_fallback_texture;
+        rhi::SampleStateRef _occlusion_fallback_sampler;
         bool _declare_spot_shadow_inputs{true};
         bool _declare_point_shadow_inputs{true};
 
