@@ -1,0 +1,69 @@
+{
+  "disabled": {
+    "city/RomanesqueChurch/romanesque-church.glb": "requires EXT_meshopt_compression, KHR_mesh_quantization, KHR_texture_basisu",
+    "portrait/threejs_portraits/facecap.glb": "requires KHR_mesh_quantization, EXT_meshopt_compression, KHR_texture_basisu",
+    "indoor/bath_day/bath_day.glb": "loads after conversion but probe renders blank from all test views; framing/asset investigation pending",
+    "portrait/threejs_portraits/Soldier.glb": "loads but probe renders blank from all test views; framing/skinning investigation pending"
+  },
+  "scenes": {
+    "indoor/Sponza/glTF/Sponza.gltf": {
+      "display_name": "Sponza Atrium",
+      "camera": {
+        "yaw_deg": 35.0,
+        "pitch_deg": 12.0
+      }
+    },
+    "indoor/DiligentKitchen/kitchen.glb": {
+      "display_name": "Diligent Kitchen"
+    },
+    "city/VirtualCity/VirtualCity.glb": {
+      "display_name": "Virtual City"
+    },
+    "city/LittlestTokyo/LittlestTokyo.glb": {
+      "display_name": "Littlest Tokyo"
+    },
+    "city/BabylonBuildings/Gap.glb": {
+      "display_name": "Buildings / Gap"
+    },
+    "city/BabylonBuildings/Road corner.glb": {
+      "display_name": "Buildings / Road corner"
+    },
+    "city/BabylonBuildings/ceiling corner.glb": {
+      "display_name": "Buildings / ceiling corner"
+    },
+    "city/BabylonBuildings/ceiling straight.glb": {
+      "display_name": "Buildings / ceiling straight"
+    },
+    "city/BabylonBuildings/ceiling.glb": {
+      "display_name": "Buildings / ceiling"
+    },
+    "city/BabylonBuildings/corner.glb": {
+      "display_name": "Buildings / corner"
+    },
+    "city/BabylonBuildings/corner2.glb": {
+      "display_name": "Buildings / corner2"
+    },
+    "city/BabylonBuildings/road gap.glb": {
+      "display_name": "Buildings / road gap"
+    },
+    "city/BabylonBuildings/straight.glb": {
+      "display_name": "Buildings / straight"
+    },
+    "city/BabylonBuildings/window.glb": {
+      "display_name": "Buildings / window"
+    },
+    "city/BabylonBuildings/window2.glb": {
+      "display_name": "Buildings / window2"
+    },
+    "portrait/LeePerrySmith/LeePerrySmith.glb": {
+      "display_name": "Lee Perry-Smith Head",
+      "camera": {
+        "yaw_deg": 20.0,
+        "pitch_deg": 5.0
+      }
+    },
+    "portrait/khronos/ABeautifulGame/ABeautifulGame.glb": {
+      "display_name": "A Beautiful Game"
+    }
+  }
+}

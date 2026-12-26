@@ -69,11 +69,19 @@ include_directories(
 
 add_executable(zr_demo
   main.cpp
+  scene_catalog.cpp
+  scene_environment.cpp
+  scene_viewer.cpp
   jsoncpp/jsoncpp.cpp
   polygon_node.cpp
   message.cpp
   point_set_optimize.cpp
   ${IMGUI_CORE_SOURCES}
+)
+
+target_compile_definitions(zr_demo PRIVATE
+  ZR_DEMO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  ZR_DEMO_SHADER_ROOT="${RENDERER_PROJECT_DIR}"
 )
 
 #set_property(TARGET zr_demo PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
